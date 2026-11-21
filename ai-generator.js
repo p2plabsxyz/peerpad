@@ -1,46 +1,125 @@
 import { $ } from './common.js';
-import { update } from './codeEditor.js';
-import { scheduleDraftSave } from './dweb.js';
+import { update, livePane } from './codeEditor.js';
+import { scheduleDraftSave, holdDraft, releaseDraft } from './dweb.js';
+import { SYSTEM_PROMPT, STEPS, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
+import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
+import { createModelMenu, routeText, memoryInUse } from './model-menu.js';
+import { createJobStore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
+import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
+import { CONTEXT_ENTRIES, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
 
 const APP_ID = 'peerpad';
-const SYSTEM_PROMPT = 'You are a programmer\'s assistant that helps users create simple web pages.';
-const PREFIX_MESSAGE = { role: 'system', content: SYSTEM_PROMPT };
+const PROMPT_STORAGE = 'editor-ai-prompt';
+const SETTINGS_URL = 'peersky://settings/llm';
+const GENERATE_TITLE = 'Generate (Ctrl/Cmd+Enter)';
+// How often AI memory is looked at for news about the page, at most.
+const NEWS_EVERY_MS = 10_000;
+
+const storage = (() => { try { return window.localStorage; } catch { return null; } })();
+// PeerPad has one page, so its runs and its memory are kept under one key.
+const jobs = createJobStore(storage, jobsKey(APP_ID));
+const MEMORY_KEY = memoryKey(APP_ID);
 
 const toggleAiButton = $('#toggleAiButton');
 const aiContainer = $('#ai-container');
 const aiPromptBox = $('#aiPromptBox');
 const generateButton = $('#generateButton');
+const sendPromptButton = $('#sendPromptButton');
+const aiStatus = $('#ai-status');
+const aiLive = $('#ai-live');
+const aiLiveLabel = $('#ai-live-label');
+const aiLiveText = $('#ai-live-text');
+const aiLiveToggle = $('#ai-live-toggle');
 const showAiLogButton = $('#showAiLog');
 const closeAiLogButton = $('#closeAiLog');
 const aiLogDialog = $('#aiLogDialog');
 const aiLogs = $('#aiLogs');
+const clearDraftButton = $('#clearDraftButton');
 
 const htmlCodeArea = $('#htmlCode');
 const cssCodeArea = $('#cssCode');
 const javascriptCodeArea = $('#javascriptCode');
 
 try {
-    const saved = localStorage.getItem('editor-ai-prompt');
-    if (saved?.trim()) aiPromptBox.value = saved;
+    // What was left in the box, empty too once a run took it; the example
+    // prompt shows only before anything was.
+    const saved = localStorage.getItem(PROMPT_STORAGE);
+    if (saved != null) aiPromptBox.value = saved;
 } catch { }
 
 aiPromptBox.addEventListener('input', () => {
-    try { localStorage.setItem('editor-ai-prompt', aiPromptBox.value.trim()); }
+    try { localStorage.setItem(PROMPT_STORAGE, aiPromptBox.value.trim()); }
     catch { }
+    if (promptMissing) setStatus('');
+    showSendButton();
 });
 
-toggleAiButton.addEventListener('click', () => aiContainer.classList.toggle('hidden'));
-const showAiLogEl = $('#showAiLog');
-if (showAiLogEl) showAiLogEl.style.marginLeft = '8px';
+// The model the prompts go to, picked under the prompt. When the one picked
+// is gone, the status says so, during a run until its first words.
+const picker = createModelMenu({
+    appId: APP_ID,
+    mount: $('#ai-model'),
+    onNotice: (text) => {
+        if (!job) return setStatus(text);
+        job.notice = text;
+        job.showWorking?.();
+    }
+});
+
+// The panel opens below the editors: bring it into view with the prompt.
+function setPanelOpen(open) {
+    aiContainer.classList.toggle('hidden', !open);
+    toggleAiButton.setAttribute('aria-expanded', String(open));
+    if (open) {
+        aiPromptBox.focus({ preventScroll: true });
+        aiContainer.scrollIntoView({ block: 'nearest' });
+        picker.refresh();
+        checkMemoryNews();
+    }
+}
+
+toggleAiButton.addEventListener('click', () => setPanelOpen(aiContainer.classList.contains('hidden')));
 showAiLogButton.addEventListener('click', () => aiLogDialog.showModal());
 closeAiLogButton.addEventListener('click', () => aiLogDialog.close());
+closeOnBackdrop(aiLogDialog);
 
-// History button (appended beside Generate / Open Logs)
+// A click on the dimmed page around a dialog closes it, as Escape does.
+function closeOnBackdrop(dialog) {
+    dialog.addEventListener('click', (event) => {
+        if (event.target === dialog) dialog.close();
+    });
+}
+
+function closeButton(label, className = 'ai-dialog-close') {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = className;
+    button.setAttribute('aria-label', label);
+    button.title = label;
+    return button;
+}
+
+function settingsLink() {
+    const link = document.createElement('a');
+    link.href = SETTINGS_URL;
+    link.target = '_blank';
+    link.rel = 'noopener';
+    link.textContent = 'Open AI/LLM settings';
+    return link;
+}
+
+async function memoryEnabled() {
+    if (!window.llmMemory) return false;
+    try { return !!(await window.llmMemory.isEnabled()); } catch { return false; }
+}
+
+// History button (appended beside Generate / Logs)
 const aiButtonsEl = $('#ai-buttons');
 if (aiButtonsEl) {
     const historyBtn = document.createElement('button');
-    historyBtn.textContent = '🕘 History';
-    historyBtn.style.marginLeft = '8px';
+    historyBtn.type = 'button';
+    historyBtn.className = 'bar-button quiet';
+    historyBtn.textContent = 'History';
     aiButtonsEl.appendChild(historyBtn);
 
     let historyDialog = null;
@@ -48,48 +127,114 @@ if (aiButtonsEl) {
     function ensureHistoryDialog() {
         if (historyDialog) return historyDialog;
         historyDialog = document.createElement('dialog');
-        historyDialog.style.cssText =
-            'width:520px;max-width:95vw;max-height:80vh;overflow-y:auto;border-radius:10px;' +
-            'padding:16px;' +
-            'background:var(--peersky-nav-background,var(--base02,var(--browser-theme-background,#18181c)));' +
-            'color:var(--browser-theme-text-color,#e5e5e5);' +
-            'border:1px solid var(--base04,color-mix(in srgb,var(--browser-theme-text-color,#e5e5e5) 22%,var(--browser-theme-background,#18181c)));';
+        historyDialog.className = 'ai-dialog ai-history-dialog';
+        historyDialog.setAttribute('aria-labelledby', 'ppHistoryTitle');
 
         const header = document.createElement('div');
-        header.style.cssText = 'display:flex;align-items:center;justify-content:space-between;margin-bottom:12px';
-        const title = document.createElement('strong');
-        title.textContent = 'AI Generation History';
-        const closeBtn = document.createElement('button');
-        closeBtn.textContent = '\u2715';
-        closeBtn.style.cssText = 'background:none;border:none;cursor:pointer;font-size:16px;color:inherit';
+        header.className = 'ai-dialog-head';
+        const title = document.createElement('h2');
+        title.id = 'ppHistoryTitle';
+        title.textContent = 'AI history';
+        const closeBtn = closeButton('Close');
         closeBtn.addEventListener('click', () => historyDialog.close());
         header.append(title, closeBtn);
 
         const listEl = document.createElement('div');
         listEl.id = 'ppHistoryList';
-        listEl.style.cssText = 'display:flex;flex-direction:column;gap:8px';
+        listEl.className = 'ai-history-list';
 
         historyDialog.append(header, listEl);
+        closeOnBackdrop(historyDialog);
         document.body.appendChild(historyDialog);
         return historyDialog;
+    }
+
+    function historyMessage(...parts) {
+        const msg = document.createElement('p');
+        msg.className = 'ai-dialog-empty';
+        msg.append(...parts);
+        return msg;
+    }
+
+    function historyCard(promptText, meta, onOpen, onDelete, extra = null) {
+        const card = document.createElement('div');
+        card.className = 'ai-history-item';
+        card.tabIndex = 0;
+        card.setAttribute('role', 'button');
+        const titleDiv = document.createElement('div');
+        titleDiv.className = 'ai-history-prompt';
+        titleDiv.textContent = promptText.slice(0, 100).replace(/\n/g, ' ');
+        const metaDiv = document.createElement('div');
+        metaDiv.className = 'ai-history-time';
+        metaDiv.textContent = meta;
+        card.addEventListener('click', (ev) => {
+            if (ev.target.closest('.history-del-btn, .ai-text-button')) return;
+            onOpen();
+        });
+        card.addEventListener('keydown', (ev) => {
+            if (ev.target !== card || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+            ev.preventDefault();
+            onOpen();
+        });
+        const delBtn = closeButton('Delete', 'ai-dialog-close history-del-btn');
+        delBtn.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            onDelete(card);
+        });
+        const cardInfo = document.createElement('div');
+        cardInfo.className = 'ai-history-text';
+        cardInfo.append(titleDiv, metaDiv);
+        if (extra) cardInfo.append(extra);
+        card.append(cardInfo, delBtn);
+        return card;
+    }
+
+    // Runs that stopped before their last step: never in AI memory, kept
+    // here with the steps they got through.
+    function stoppedCards(dlg, listEl) {
+        return jobs.list().stopped.map((stoppedJob) => {
+            const retryButton = document.createElement('button');
+            retryButton.type = 'button';
+            retryButton.className = 'ai-text-button';
+            retryButton.textContent = retryLabel(stoppedJob);
+            retryButton.addEventListener('click', (ev) => {
+                ev.stopPropagation();
+                dlg.close();
+                setPanelOpen(true);
+                retryStopped(stoppedJob);
+            });
+            const actions = document.createElement('div');
+            actions.className = 'ai-history-actions';
+            actions.append(retryButton);
+            return historyCard(
+                combinePrompts(stoppedJob.prompts),
+                `${stoppedText(stoppedJob)} ${capitalized(relTime(stoppedJob.endedAt || stoppedJob.ts))}`,
+                () => {
+                    dlg.close();
+                    setPanelOpen(true);
+                    showStopped(stoppedJob);
+                },
+                (card) => {
+                    jobs.drop(stoppedJob.id);
+                    card.remove();
+                    if (!listEl.querySelector('.ai-history-item')) listEl.replaceChildren(historyMessage('No history yet.'));
+                },
+                actions
+            );
+        });
     }
 
     historyBtn.addEventListener('click', async () => {
         const dlg = ensureHistoryDialog();
         const listEl = dlg.querySelector('#ppHistoryList');
-        listEl.textContent = 'Loading\u2026';
+        listEl.replaceChildren(historyMessage('Loading…'));
         dlg.showModal();
 
-        let enabled = false;
-        try { enabled = window.llmMemory ? await window.llmMemory.isEnabled() : false; }
-        catch { enabled = false; }
+        const stopped = stoppedCards(dlg, listEl);
+        const enabled = await memoryEnabled();
 
         if (!enabled) {
-            listEl.textContent = '';
-            const msg = document.createElement('div');
-            msg.style.cssText = 'font-size:13px;color:#888';
-            msg.textContent = 'Memory is disabled. Enable it in Settings \u2192 AI / LLMs.';
-            listEl.appendChild(msg);
+            listEl.replaceChildren(...stopped, historyMessage('Memory is off. Turn it on in ', settingsLink(), ' to keep a history.'));
             return;
         }
 
@@ -98,82 +243,45 @@ if (aiButtonsEl) {
         catch { entries = []; }
         const userEntries = entries.filter(e => e.role === 'user').reverse();
 
-        if (!userEntries.length) {
-            listEl.textContent = '';
-            const msg = document.createElement('div');
-            msg.style.cssText = 'color:#888;font-size:13px';
-            msg.textContent = 'No history yet.';
-            listEl.appendChild(msg);
+        if (!userEntries.length && !stopped.length) {
+            listEl.replaceChildren(historyMessage('No history yet.'));
             return;
         }
 
-        listEl.textContent = '';
+        listEl.replaceChildren(...stopped);
         for (const entry of userEntries) {
-            const card = document.createElement('div');
-            card.style.cssText =
-                'padding:10px 12px;border:1px solid var(--browser-theme-border,#333);' +
-                'border-radius:8px;cursor:pointer;font-size:13px;transition:background 0.12s;background:transparent';
-            const titleDiv = document.createElement('div');
-            titleDiv.style.cssText = 'font-weight:500;overflow:hidden;white-space:nowrap;text-overflow:ellipsis;background:transparent';
-            titleDiv.textContent = entry.content.slice(0, 100).replace(/\n/g, ' ');
-            const metaDiv = document.createElement('div');
-            metaDiv.style.cssText = 'font-size:11px;color:#888;margin-top:3px;background:transparent';
-            metaDiv.textContent = relTime(entry.ts);
-            /* titleDiv and metaDiv moved into cardInfo above */
-
-            card.addEventListener('mouseenter', () => { card.style.background = 'var(--browser-theme-hover,rgba(255,255,255,0.07))'; });
-            card.addEventListener('mouseleave', () => { card.style.background = ''; });
-            card.addEventListener('click', async (ev) => {
-                if (ev.target.closest('.history-del-btn')) return;
-                let sessionEntries;
-                try { sessionEntries = await window.llmMemory.list({ sessionId: entry.sessionId }); }
-                catch { sessionEntries = []; }
-                const assistant = sessionEntries.find(e => e.role === 'assistant');
-                if (assistant?.content) {
-                    try {
-                        const parsed = JSON.parse(assistant.content);
-                        if (parsed.html != null) htmlCodeArea.value = parsed.html;
-                        if (parsed.css  != null) cssCodeArea.value = parsed.css;
-                        if (parsed.js   != null) javascriptCodeArea.value = parsed.js;
-                    } catch {
-                        htmlCodeArea.value = assistant.content;
+            listEl.appendChild(historyCard(
+                entry.content,
+                relTime(entry.ts),
+                async () => {
+                    // The panes are being written: this would land in the middle.
+                    if (job) return;
+                    let sessionEntries;
+                    try { sessionEntries = await window.llmMemory.list({ sessionId: entry.sessionId }); }
+                    catch { sessionEntries = []; }
+                    const assistant = sessionEntries.find(e => e.role === 'assistant');
+                    if (assistant?.content) {
+                        try {
+                            const parsed = JSON.parse(assistant.content);
+                            if (parsed.html != null) htmlCodeArea.value = parsed.html;
+                            if (parsed.css  != null) cssCodeArea.value = parsed.css;
+                            if (parsed.js   != null) javascriptCodeArea.value = parsed.js;
+                        } catch {
+                            htmlCodeArea.value = assistant.content;
+                        }
+                        update();
+                        scheduleDraftSave();
                     }
-                    update();
-                    scheduleDraftSave();
+                    dlg.close();
+                    setPanelOpen(true);
+                },
+                async (card) => {
+                    if (!window.llmMemory) return;
+                    try { await window.llmMemory.clear({ sessionId: entry.sessionId }); } catch {}
+                    card.remove();
+                    if (!listEl.querySelector('.ai-history-item')) listEl.replaceChildren(historyMessage('No history yet.'));
                 }
-                dlg.close();
-                aiContainer.classList.remove('hidden');
-            });
-
-            const delBtn = document.createElement('button');
-            delBtn.className = 'history-del-btn';
-            delBtn.title = 'Delete';
-            delBtn.textContent = '\u2715';
-            delBtn.style.cssText =
-                'all:unset;cursor:pointer;margin-left:auto;padding:2px 6px;border-radius:4px;' +
-                'font-size:11px;color:var(--settings-danger-color-hover,#c62828);flex-shrink:0;';
-            delBtn.addEventListener('mouseenter', () => { delBtn.style.background = 'rgba(198,40,40,0.12)'; });
-            delBtn.addEventListener('mouseleave', () => { delBtn.style.background = ''; });
-            delBtn.addEventListener('click', async (ev) => {
-                ev.stopPropagation();
-                if (!window.llmMemory) return;
-                try { await window.llmMemory.clear({ sessionId: entry.sessionId }); } catch {}
-                card.remove();
-                if (!listEl.children.length) {
-                    const msg = document.createElement('div');
-                    msg.style.cssText = 'color:#888;font-size:13px';
-                    msg.textContent = 'No history yet.';
-                    listEl.appendChild(msg);
-                }
-            });
-            card.style.display = 'flex';
-            card.style.alignItems = 'flex-start';
-            card.style.gap = '8px';
-            const cardInfo = document.createElement('div');
-            cardInfo.style.cssText = 'flex:1;min-width:0';
-            cardInfo.append(titleDiv, metaDiv);
-            card.append(cardInfo, delBtn);
-            listEl.appendChild(card);
+            ));
         }
     });
 }
@@ -183,17 +291,20 @@ function genSessionId() {
     return Math.random().toString(36).slice(2) + Date.now().toString(36);
 }
 
-async function saveGenToMemory(prompt, output) {
-    if (!window.llmMemory) return;
-    let enabled = false;
-    try { enabled = await window.llmMemory.isEnabled(); } catch { return; }
-    if (!enabled) return;
-    const sessionId = genSessionId();
+async function saveGenToMemory(prompt, output, sessionId = genSessionId()) {
+    if (!(await memoryEnabled())) return '';
     const ts = new Date().toISOString();
     try {
         await window.llmMemory.add({ appId: APP_ID, sessionId, role: 'user', content: prompt, model: '', ts });
         await window.llmMemory.add({ appId: APP_ID, sessionId, role: 'assistant', content: output, model: '', ts });
-    } catch { /* best-effort */ }
+        return sessionId;
+    } catch {
+        return '';
+    }
+}
+
+function capitalized(text) {
+    return text ? text[0].toUpperCase() + text.slice(1) : text;
 }
 
 function relTime(ts) {
@@ -206,70 +317,659 @@ function relTime(ts) {
     return Math.floor(h / 24) + 'd ago';
 }
 
+// The latest of AI memory as the run's context, and the newest entry's time,
+// which the page keeps so later entries can be told apart as new. Null with
+// memory off.
 async function buildMemoryContext() {
-    if (!window.llmMemory) return '';
-    let enabled = false;
-    try { enabled = await window.llmMemory.isEnabled(); } catch { return ''; }
-    if (!enabled) return '';
+    if (!(await memoryEnabled())) return null;
     try {
-        const recent = await window.llmMemory.list({ limit: 50 });
-        if (!recent.length) return '';
-        const lines = recent.map(e =>
-            '[' + e.appId + ' ' + (e.ts || '').slice(0, 16) + '] ' + e.role + ': ' + e.content.slice(0, 300)
-        );
-        return '\n\nThe user\'s recent activity across PeerSky apps (use as context when relevant):\n' + lines.join('\n');
-    } catch { return ''; }
+        return memoryContext(await window.llmMemory.list({ limit: CONTEXT_ENTRIES }));
+    } catch {
+        return { text: '', newest: '' };
+    }
 }
 
-// Generate button
-generateButton.addEventListener('click', async () => {
-    const prompt = aiPromptBox.value.trim();
-    if (!prompt) { alert('Please enter a description of what you want to create!'); return; }
+// Status line under the prompt
+let promptMissing = false;
 
-    aiLogs.innerHTML = '';
-    aiLogDialog.showModal();
+function setStatus(text, state = '') {
+    promptMissing = false;
+    aiStatus.textContent = text;
+    aiStatus.dataset.state = state;
+}
 
-    try {
-        log('Starting generation', prompt);
+function showError(message, before = '') {
+    setStatus(before + message, 'error');
+    if (needsSettings(message)) aiStatus.append(' ', settingsLink());
+}
 
-        const memCtx = await buildMemoryContext();
-        const sysMsg = { role: 'system', content: SYSTEM_PROMPT + memCtx };
+function statusButton(label, onClick) {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'ai-text-button';
+    button.textContent = label;
+    button.addEventListener('click', onClick);
+    aiStatus.append(' ', button);
+}
 
-        log('Generating metadata');
-        const metadata = await makeMetadata(prompt);
-        log('Metadata', JSON.stringify(metadata, null, 2));
+// What the steps wrote, open or closed to its one line.
+function setLiveOpen(open) {
+    aiLive.classList.toggle('closed', !open);
+    aiLiveToggle.setAttribute('aria-expanded', String(open));
+}
 
-        log('Making step by step plan');
-        const plan = await makePlan(prompt, metadata, sysMsg);
-        log('Generated plan', plan);
+aiLiveToggle.addEventListener('click', () => setLiveOpen(aiLive.classList.contains('closed')));
 
-        log('Generating HTML...');
-        const html = await makeHTML(prompt, metadata, plan, sysMsg);
-        log('HTML Generated', html);
-        htmlCodeArea.value = html;
-        update();
+// Once every step is done, the name and the plan close to one line, out of
+// the way of the page. The line opens them again.
+function foldLive(summary) {
+    if (aiLive.classList.contains('hidden')) return;
+    aiLiveLabel.textContent = summary;
+    setLiveOpen(false);
+}
 
-        log('Generating JavaScript...');
-        const js = await makeJS(prompt, metadata, plan, html, sysMsg);
-        log('JavaScript Generated', js);
-        javascriptCodeArea.value = js;
-        update();
+// The name and the plan as the model writes them, the box kept at its end
+// while it is there.
+function showLive(label, text) {
+    aiLiveLabel.textContent = label;
+    setLiveOpen(true);
+    const atEnd = aiLiveText.scrollTop + aiLiveText.clientHeight >= aiLiveText.scrollHeight - 16;
+    if (aiLiveText.firstChild?.nodeType === Node.TEXT_NODE && aiLiveText.childNodes.length === 1) {
+        if (aiLiveText.firstChild.data !== text) aiLiveText.firstChild.data = text;
+    } else {
+        aiLiveText.textContent = text;
+    }
+    aiLive.classList.remove('hidden');
+    if (atEnd) aiLiveText.scrollTop = aiLiveText.scrollHeight;
+}
 
-        log('Generating CSS...');
-        const css = await makeCSS(prompt, metadata, plan, html, sysMsg);
-        log('CSS Generated', css);
-        cssCodeArea.value = css;
+function hideLive() {
+    setLiveOpen(true);
+    aiLiveText.textContent = '';
+    aiLive.classList.add('hidden');
+}
+
+function panes() {
+    return { html: htmlCodeArea.value, css: cssCodeArea.value, js: javascriptCodeArea.value };
+}
+
+function samePanes(a, b) {
+    return !!a && !!b && a.html === b.html && a.css === b.css && a.js === b.js;
+}
+
+// Undo puts the three panes back as they were before Generate, unless they
+// were changed again since.
+function offerUndo(before) {
+    const after = panes();
+    statusButton('Undo', () => {
+        if (job) return;
+        if (!samePanes(panes(), after)) {
+            setStatus('The panes changed since, so there is nothing to undo.');
+            return;
+        }
+        htmlCodeArea.value = before.html;
+        cssCodeArea.value = before.css;
+        javascriptCodeArea.value = before.js;
         update();
         scheduleDraftSave();
+        if (last) last.applied = false;
+        setStatus('The page is back as it was.', 'done');
+    });
+}
 
-        log('Generation Complete!', 'Your web page has been generated successfully!');
+function offerRetry() {
+    if (last) statusButton('Retry', retry);
+}
 
-        await saveGenToMemory(prompt, JSON.stringify({ html, css, js }));
-    } catch (error) {
-        console.error('Generation error:', error);
-        log('Error', error.message || String(error));
+// The run going on: { controller, prompts, model, writing, next, cleared }.
+// writing turns true with the first words of the answer.
+let job = null;
+// Prompts sent while the model was writing, for the run after this one.
+let waiting = [];
+// The last run, for Undo and Retry: { prompts, model, undoTo, after,
+// applied, resume, retryOf }. resume holds the steps done when one failed;
+// retryOf is the stopped run in History that Retry takes the place of.
+let last = null;
+
+function aiAvailable() {
+    return !!(window._llmBridge?.chatStream || window.llm?.chat);
+}
+
+function setBusy(busy) {
+    generateButton.textContent = busy ? 'Stop' : 'Generate';
+    generateButton.title = busy ? 'Stop' : GENERATE_TITLE;
+    generateButton.classList.toggle('primary', !busy);
+    generateButton.classList.toggle('stop', busy);
+    // Seen on the bar too, with the panel closed.
+    toggleAiButton.classList.toggle('busy', busy);
+    showSendButton();
+}
+
+// Send shows while a run goes on and the box has a prompt in it.
+function showSendButton() {
+    sendPromptButton.classList.toggle('hidden', !job || !aiPromptBox.value.trim());
+}
+
+// The prompt out of the box, as a chat takes it, so the next one can be
+// written meanwhile.
+function takePrompt() {
+    aiPromptBox.value = '';
+    try { localStorage.setItem(PROMPT_STORAGE, ''); } catch { }
+    showSendButton();
+}
+
+// Prompts that did not run, back in the box so none is lost.
+function putBack(prompts) {
+    const text = [...prompts, aiPromptBox.value.trim()].filter(Boolean).join('\n\n');
+    aiPromptBox.value = text;
+    try { localStorage.setItem(PROMPT_STORAGE, text); } catch { }
+    showSendButton();
+}
+
+// Prompts run again from the box they were put back in: out of it now.
+function takeBack(prompts) {
+    if (aiPromptBox.value.trim() === prompts.join('\n\n').trim()) takePrompt();
+}
+
+function waitingText() {
+    const n = waiting.length;
+    return n ? ` · ${n} more ${n === 1 ? 'prompt' : 'prompts'} waiting` : '';
+}
+
+function sendPrompt() {
+    const prompt = aiPromptBox.value.trim();
+    if (!prompt) {
+        if (job) return;
+        setStatus('Describe the page first.', 'error');
+        promptMissing = true;
+        aiPromptBox.focus();
+        return;
     }
+    if (!aiAvailable()) {
+        setStatus('AI is not available on this page.', 'error');
+        return;
+    }
+    takePrompt();
+    const action = whenSent({ running: !!job, writing: !!job?.writing });
+    if (action === 'start') {
+        run([prompt]);
+    } else if (action === 'restart') {
+        // Nothing written yet: one page for all of them.
+        job.next = [...(job.next || job.prompts), prompt];
+        job.controller.abort();
+    } else {
+        waiting.push(prompt);
+        job.showWorking?.();
+    }
+}
+
+function stopRun() {
+    if (!job) return;
+    const notRun = [...(job.next ? job.next.slice(job.prompts.length) : []), ...waiting];
+    job.next = null;
+    waiting = [];
+    job.controller.abort();
+    putBack([...job.prompts, ...notRun]);
+}
+
+// The same prompt again with the same model, in place of the last page.
+function retry() {
+    if (job || !last) return;
+    takeBack(last.prompts);
+    const undoTo = last.applied && samePanes(panes(), last.after) ? last.undoTo : undefined;
+    run(last.prompts, { model: last.model, undoTo, replaces: last.retryOf });
+}
+
+// The step that failed again, on what the steps before it made.
+function retryStep() {
+    if (job || !last?.resume) return;
+    takeBack(last.prompts);
+    const undoTo = !last.applied || samePanes(panes(), last.after) ? last.undoTo : undefined;
+    run(last.prompts, { model: last.model, undoTo, resume: last.resume, replaces: last.retryOf });
+}
+
+// ---- Runs that stopped before their last step ----
+
+function modelOf(stoppedJob) {
+    return stoppedJob.model === null ? undefined : stoppedJob.model;
+}
+
+// The steps a stopped run got through, to go on from the one it stopped at.
+function resumeOf(stoppedJob) {
+    if (!(stoppedJob.step > 0) || !stoppedJob.done?.name) return null;
+    return { done: { ...stoppedJob.done }, from: Math.min(stoppedJob.step, STEPS.length - 1) };
+}
+
+function retryLabel(stoppedJob) {
+    const resume = resumeOf(stoppedJob);
+    return resume ? `Retry step ${resume.from + 1}` : 'Retry';
+}
+
+// A stopped run as it was: its prompt back in the box, and Retry from the
+// step it stopped at, on the page as it is now.
+function showStopped(stoppedJob) {
+    if (job) return;
+    if (!aiPromptBox.value.includes(stoppedJob.prompts.join('\n\n'))) putBack(stoppedJob.prompts);
+    const resume = resumeOf(stoppedJob);
+    last = { prompts: stoppedJob.prompts, model: modelOf(stoppedJob), undoTo: undefined, after: null, applied: false, resume, retryOf: stoppedJob.id };
+    hideLive();
+    setStatus(`${stoppedText(stoppedJob)} The panes were not changed.`);
+    statusButton(retryLabel(stoppedJob), resume ? retryStep : retry);
+}
+
+function retryStopped(stoppedJob) {
+    if (job) return;
+    const resume = resumeOf(stoppedJob);
+    last = { prompts: stoppedJob.prompts, model: modelOf(stoppedJob), applied: false, resume, retryOf: stoppedJob.id };
+    if (resume) retryStep();
+    else retry();
+}
+
+// A run that was going when the page went (a reload, a crash): stopped, and
+// the person picks up from its step. Not when PeerPad runs one in another
+// tab.
+async function recoverRun() {
+    const stoppedJob = await recoverFree(jobs, navigator.locks);
+    if (!stoppedJob || job) return;
+    showStopped(stoppedJob);
+    // Open, so what happened to it is in sight.
+    if (aiContainer.classList.contains('hidden')) setPanelOpen(true);
+}
+
+// What the model is and where it runs, before its first words say.
+async function modelLabel(model) {
+    const bridge = window._llmBridge;
+    if (!bridge?.modelInfo) return picker.nameOf(model);
+    try {
+        const info = await bridge.modelInfo(model === undefined ? undefined : { model });
+        const name = picker.nameOf(model) || (typeof info?.model === 'string' ? info.model : '');
+        return info?.route ? routeText(info.route, name) : name;
+    } catch {
+        return picker.nameOf(model);
+    }
+}
+
+// The name so far of an answer like {"name":"..."} still coming.
+function nameSoFar(text) {
+    return /"name"\s*:\s*"([^"]*)/.exec(text)?.[1] || '';
+}
+
+// The page's words, for telling later what in AI memory is about it.
+function pageWords(done) {
+    const html = String(done.html || '').replace(/<(script|style)[\s\S]*?<\/\1>/gi, ' ').replace(/<[^>]+>/g, ' ');
+    return [done.name?.name || '', done.plan || '', html].join('\n');
+}
+
+// The step's words go into the page's record of the run as they come, for a
+// reload in the middle: once more as the page goes. A reload stops the
+// answer before the page is gone, which the run would take for a failure:
+// it waits a moment instead, and when the page is still here after all, it
+// ends as it would have.
+let pageGoing = false;
+function goingAway() {
+    pageGoing = true;
+    jobs.flush();
+}
+window.addEventListener('beforeunload', goingAway);
+window.addEventListener('pagehide', goingAway);
+window.addEventListener('pageshow', () => { pageGoing = false; });
+
+function untilPageStays() {
+    if (!pageGoing) return null;
+    return new Promise((resolve) => setTimeout(() => {
+        pageGoing = false;
+        resolve();
+    }, 2000));
+}
+
+async function run(prompts, { model, undoTo, resume, replaces = '', news = null } = {}) {
+    const description = combinePrompts(prompts);
+    const controller = new AbortController();
+    const current = { controller, prompts, model: undefined, writing: false, next: null, cleared: false, notice: '' };
+    job = current;
+    last = null;
+    hideSuggestion();
+    setBusy(true);
+    const before = panes();
+    undoTo = undoTo ?? before;
+    // The draft keeps the page as it was until every step is done.
+    holdDraft(undoTo);
+    const done = resume ? { ...resume.done } : {};
+    const from = resume ? resume.from : 0;
+    let at = from;
+    let changed = false;
+    if (!resume) {
+        aiLogs.textContent = '';
+        hideLive();
+    } else if (done.plan && done.name) {
+        // After a reload the plan the steps made is not on the page any more.
+        showLive(`Plan for ${done.name.name}`, String(done.plan).trim());
+    }
+    log(resume ? `Again from step ${from + 1}` : 'Starting generation', description);
+
+    // Kept as it goes, so a reload stops it at its step.
+    const jobId = newJobId();
+    jobs.start({ id: jobId, prompts, model: null, step: at, steps: STEPS.length, label: STEPS[at].label, done, partial: '' }, { replaces });
+    let release = () => {};
+    holdJob(navigator.locks, jobs.key, new Promise((resolve) => { release = resolve; }));
+
+    // Going on from a step: the panes the steps before it wrote, back in.
+    for (let i = 0; i < from; i++) {
+        const step = STEPS[i];
+        if (!step.pane || typeof done[step.key] !== 'string') continue;
+        const area = $(step.pane);
+        if (area.value !== done[step.key]) {
+            area.value = done[step.key];
+            changed = true;
+        }
+    }
+    if (changed) update();
+
+    let where = '';
+    let routed = false;
+    // Set while the step's answer waits for another to finish.
+    let wait = '';
+    // The memory the answer holds on the device that runs it.
+    let inUse = '';
+    current.showWorking = () => {
+        if (job !== current) return;
+        const notice = current.notice && !current.writing ? current.notice + ' ' : '';
+        const doing = wait ? `${wait}… · step ${at + 1} of ${STEPS.length}` : `${STEPS[at].label} (${at + 1} of ${STEPS.length})…`;
+        setStatus(`${notice}${doing}${where ? ' · ' + where : ''}${inUse ? ' · ' + inUse : ''}${waitingText()}`, 'busy');
+    };
+    current.showWorking();
+
+    let pane = null;
+    let frame = 0;
+    let failure = null;
+    let memory = null;
+    // A runaway loop in a step's answer, which stops the run at once.
+    let loop = null;
+    const startedAt = new Date().toISOString();
+    try {
+        await picker.ready();
+        current.model = model !== undefined ? picker.check(model) : picker.model();
+        jobs.update(jobId, { model: current.model ?? null });
+        modelLabel(current.model).then((text) => {
+            if (!routed && text) {
+                where = text;
+                current.showWorking();
+            }
+        });
+        memory = await buildMemoryContext();
+        const sysMsg = { role: 'system', content: SYSTEM_PROMPT + (memory?.text || '') + (news ? newsContext(news) : '') };
+
+        for (; at < STEPS.length && !controller.signal.aborted; at++) {
+            const step = STEPS[at];
+            current.showWorking();
+            jobs.update(jobId, { step: at, label: step.label, partial: '' });
+            log(step.label);
+            const args = stepRequest(step.key, description, done, sysMsg);
+            if (current.model !== undefined) args.model = current.model;
+            if (step.pane) pane = livePane(step.pane);
+            let content = '';
+            let checkedAt = 0;
+            // Drawn at most once a frame, into the step's pane or the box.
+            const draw = () => {
+                frame = 0;
+                const text = stripThink(content);
+                jobs.update(jobId, { partial: text });
+                if (step.pane) {
+                    const code = liveCode(text, step.tag);
+                    if (code != null) pane.show(code);
+                } else if (step.key === 'name') {
+                    const name = nameSoFar(text);
+                    if (name) showLive('Name', name);
+                } else if (text.trim()) {
+                    showLive(`Plan for ${done.name.name}`, text.trim());
+                }
+            };
+            await streamChat(args, controller.signal, (value) => {
+                const waitNow = waitStatus(value);
+                if (waitNow !== null) {
+                    wait = waitNow;
+                    current.showWorking();
+                    return;
+                }
+                if (wait) {
+                    wait = '';
+                    current.showWorking();
+                }
+                // The first piece says where the answer runs (PeerSky's own pages).
+                if (value?.route && !routed) {
+                    routed = true;
+                    where = routeText(value.route, picker.nameOf(current.model));
+                    inUse = memoryInUse(value.route);
+                    current.showWorking();
+                }
+                const text = deltaText(value);
+                if (!text) return;
+                content += text;
+                if (!loop && content.length - checkedAt >= LOOP_CHECK_CHARS) {
+                    checkedAt = content.length;
+                    // The panes are code, which repeats lines on purpose.
+                    loop = findLoop(stripThink(content), { code: !!step.pane });
+                    if (loop) {
+                        controller.abort();
+                        return;
+                    }
+                }
+                if (!current.writing && stripThink(content).trim()) {
+                    current.writing = true;
+                    current.showWorking();
+                }
+                if (!frame) frame = requestAnimationFrame(draw);
+            }, { bridge: window._llmBridge, llm: window.llm });
+            if (frame) cancelAnimationFrame(frame);
+            frame = 0;
+            if (loop) {
+                // The name or the plan as far as its first copy; a pane goes
+                // back as it was, below.
+                if (step.key === 'plan') showLive(`Plan for ${done.name.name}`, loop.kept);
+                else if (step.key === 'name') hideLive();
+                break;
+            }
+            if (controller.signal.aborted) break;
+
+            const reply = stripThink(content);
+            if (step.key === 'name') {
+                done.name = nameFrom(reply);
+                log('Metadata', JSON.stringify(done.name, null, 2));
+                showLive('Name', done.name.name);
+            } else if (step.key === 'plan') {
+                done.plan = reply;
+                log('Generated plan', reply);
+                showLive(`Plan for ${done.name.name}`, reply.trim());
+            } else {
+                const code = codeFrom(reply, step.tag);
+                done[step.key] = code;
+                log(`${step.label}: done`, code);
+                pane.finish(code);
+                pane = null;
+                changed = true;
+            }
+            // The step is done: a reload from here goes on from the next.
+            jobs.update(jobId, { step: Math.min(at + 1, STEPS.length - 1), done, partial: '' });
+        }
+    } catch (error) {
+        failure = error;
+    } finally {
+        if (frame) cancelAnimationFrame(frame);
+        frame = 0;
+    }
+    // Kept as going while the page reloads: the next one takes it back.
+    await untilPageStays();
+    release();
+
+    if (pane) {
+        // A pane half written goes back as it was; after Clear, it stays empty.
+        if (current.cleared) pane.leave();
+        else pane.revert();
+        pane = null;
+    }
+    const next = current.next;
+    job = null;
+    setBusy(false);
+    releaseDraft();
+
+    if (next || current.cleared) {
+        jobs.end(jobId, 'replaced');
+        if (next) run(next, { undoTo });
+        return;
+    }
+
+    const record = { prompts, model: current.model, undoTo, after: null, applied: false, resume: null };
+    if (changed) {
+        scheduleDraftSave();
+        record.after = panes();
+        record.applied = true;
+    }
+    if (loop) {
+        jobs.end(jobId, 'loop');
+        log('Stopped', `The model kept repeating itself:\n${loop.unit}`);
+        record.resume = { done, from: at };
+        last = record;
+        setStatus(LOOP_STOPPED, 'error');
+        statusButton(at > 0 ? `Retry step ${at + 1}` : 'Retry', retryStep);
+        if (changed) offerUndo(undoTo);
+    } else if (controller.signal.aborted) {
+        jobs.end(jobId, 'stop');
+        log('Stopped');
+        last = record;
+        setStatus(changed ? 'Stopped. Some panes have the new page.' : 'Stopped. Nothing was changed.');
+        if (changed) offerUndo(undoTo);
+        offerRetry();
+    } else if (failure) {
+        const message = errorText(failure);
+        jobs.end(jobId, 'error', { error: message });
+        console.error('Generation error:', failure);
+        log('Error', message);
+        record.resume = { done, from: at };
+        last = record;
+        const step = STEPS[Math.min(at, STEPS.length - 1)];
+        showError(message, at > 0 ? `${step.label} (${at + 1} of ${STEPS.length}) stopped: ` : '');
+        statusButton(at > 0 ? `Retry step ${at + 1}` : 'Retry', retryStep);
+        if (changed) offerUndo(undoTo);
+    } else {
+        jobs.end(jobId, 'done');
+        log('Generation Complete!', 'Your web page has been generated successfully!');
+        last = record;
+        setStatus('Done. The page is ready.', 'done');
+        foldLive(`${STEPS.length} steps done: ${done.name?.name || 'the page'}`);
+        offerUndo(undoTo);
+        offerRetry();
+        const sessionId = genSessionId();
+        const saved = await saveGenToMemory(description, JSON.stringify({ html: done.html, css: done.css, js: done.js }), sessionId);
+        // Made with AI memory as context: the page keeps what memory it had,
+        // to tell later what is new about it.
+        if (memory) {
+            const usedUpTo = [memory.newest, news?.newest].filter(Boolean).sort((a, b) => Date.parse(b) - Date.parse(a))[0] || startedAt;
+            // A new page starts its record over; an update keeps the words the
+            // page was asked for, its own prompt only says to update.
+            const previous = news ? readRecord(storage, MEMORY_KEY) : null;
+            writeRecord(storage, MEMORY_KEY, memoryRecord(previous, { prompt: previous ? '' : description, result: pageWords(done), usedUpTo, sessionId: saved }));
+        }
+    }
+
+    // What was sent while it wrote runs now.
+    if (!job && waiting.length) run(waiting.splice(0));
+}
+
+generateButton.addEventListener('click', () => {
+    if (job) stopRun();
+    else sendPrompt();
 });
+
+sendPromptButton.addEventListener('click', sendPrompt);
+
+aiPromptBox.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+    event.preventDefault();
+    sendPrompt();
+});
+
+// Clear empties the three panes (dweb.js), and the prompt with them, and
+// ends a run.
+clearDraftButton?.addEventListener('click', () => {
+    waiting = [];
+    if (job) {
+        job.cleared = true;
+        job.next = null;
+        job.controller.abort();
+    }
+    last = null;
+    takePrompt();
+    hideLive();
+    setStatus('');
+    // An empty page has nothing for AI memory to update.
+    writeRecord(storage, MEMORY_KEY, null);
+    hideSuggestion();
+});
+
+// ---- News in AI memory about the page ----
+
+const suggestBox = $('#ai-suggest');
+const suggestText = $('#ai-suggest-text');
+const suggestUpdate = $('#ai-suggest-update');
+const suggestDismiss = $('#ai-suggest-dismiss');
+let news = null;
+let newsCheckedAt = 0;
+
+function hideSuggestion() {
+    news = null;
+    suggestBox?.classList.add('hidden');
+}
+
+function showSuggestion(found) {
+    news = found;
+    if (!suggestBox) return;
+    suggestText.textContent = `Your AI memory has something new about ${found.topic}. Update this page?`;
+    suggestBox.classList.remove('hidden');
+}
+
+// Whether entries newer than the ones the page was made with are about it
+// (ai-memory.js). Looked at as PeerPad opens, as the panel does, and as the
+// person comes back to the tab: never with memory off, never during a run,
+// and it changes nothing by itself.
+async function checkMemoryNews({ force = false } = {}) {
+    if (job) return;
+    if (!force && Date.now() - newsCheckedAt < NEWS_EVERY_MS) return;
+    newsCheckedAt = Date.now();
+    const record = readRecord(storage, MEMORY_KEY);
+    if (!record || !(await memoryEnabled())) return hideSuggestion();
+    let entries;
+    try { entries = await window.llmMemory.list({ limit: 500 }); }
+    catch { return; }
+    if (job) return;
+    const found = memoryNews(record, entries, { appId: APP_ID });
+    if (found) showSuggestion(found);
+    else hideSuggestion();
+}
+
+suggestUpdate?.addEventListener('click', () => {
+    if (job || !news) return;
+    if (!aiAvailable()) {
+        setStatus('AI is not available on this page.', 'error');
+        return;
+    }
+    const found = news;
+    const asked = readRecord(storage, MEMORY_KEY)?.prompt.split('\n')[0] || 'The page as it is';
+    run([`${asked}\n\nAlso use what is new in my AI memory about ${found.topic}.`], { news: found });
+});
+
+suggestDismiss?.addEventListener('click', () => {
+    const record = readRecord(storage, MEMORY_KEY);
+    if (news && record) writeRecord(storage, MEMORY_KEY, { ...record, dismissedUpTo: news.newest });
+    hideSuggestion();
+});
+
+window.addEventListener('focus', () => checkMemoryNews());
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') checkMemoryNews();
+});
+
+recoverRun();
+checkMemoryNews({ force: true });
 
 function log(label, ...messages) {
     const dt = document.createElement('dt');
@@ -281,145 +981,4 @@ function log(label, ...messages) {
         aiLogs.appendChild(dd);
     }
     aiLogDialog.scrollTop = aiLogDialog.scrollHeight;
-}
-
-function extractSection(content, startText, endText) {
-    const startIdx = content.indexOf(startText);
-    if (startIdx === -1) return content;
-    const start = startIdx + startText.length;
-    const end = content.indexOf(endText, start);
-    if (end === -1) return content;
-    return content.slice(start, end);
-}
-
-async function chat(messages, opts = {}) {
-    if (!window.llm || !window.llm.chat) {
-        throw new Error('LLM API not available. Please enable LLM in settings.');
-    }
-    return window.llm.chat({ messages, ...opts });
-}
-
-async function makeMetadata(description) {
-    const content = `I have a web page I'm trying to make with the following description:
-${description}
-
-I want you to come up with a descriptive name for this page.
-Make it whimsical and include the main function.
-
-Output in the form of a JSON object that looks like this:
-{"name":"Name here"}`;
-
-    const { content: result } = await chat([{ role: 'user', content }]);
-    const data = extractSection(result, '{', '}');
-    try { return JSON.parse('{' + data + '}'); }
-    catch { return { name: 'Generated Page' }; }
-}
-
-async function makePlan(description, { name }, sysMsg = PREFIX_MESSAGE) {
-    const content = `I would like to make a web page that does the following:
-${description}
-
-I'm going to call it "${name}".
-Plan how this page should work step by step.
-You cannot rely on external files, if you need an image use a unicode symbol, emoji, or make an inline SVG.
-Assume the general structure is taken care of, focus on the contents.
-What elements do we need in the HTML and what are their IDs?
-What function names do we need in the JavaScript?
-How should we style layout with CSS?
-Do we need user input via forms or keyboard and mouse?
-Do not write any code, just the high level description.
-Do not provide an example.`;
-
-    const result = await chat([sysMsg, { role: 'user', content }], { stop: ['```'] });
-    return result.content;
-}
-
-async function makeHTML(prompt, { name }, plan, sysMsg = PREFIX_MESSAGE) {
-    const content = `I'm planning to make a web page called ${name} with the following description:
-${prompt}
-
-Here are the more detailed plans:
-${plan}
-
-Now make the HTML for the page.
-Just output the body content, don't include html, head, body tags.
-You can call JS functions from event handlers like onclick.
-Use HTML5 semantic elements where appropriate.
-Use the id attribute for elements that will be dynamically modified by JavaScript.
-Don't use images unless the user told you their URLs.
-Instead of images make SVG or use an emoji.
-Make sure to define all elements from the plan.
-Don't include any script tags or styles.
-No inline CSS either.
-Output only the HTML code.`;
-
-    const { content: result } = await chat([sysMsg, { role: 'user', content }], { stop: ['<script'] });
-    if (result.includes('```html')) return extractSection(result, '```html', '```');
-    if (result.includes('```')) return extractSection(result, '```', '```');
-    return result;
-}
-
-async function makeJS(prompt, { name }, plan, html, sysMsg = PREFIX_MESSAGE) {
-    const content = `I'm planning to make a web page called ${name} with the following description:
-${prompt}
-
-Here are the more detailed plans:
-${plan}
-
-Only follow the JavaScript related plans.
-
-Here's the HTML for the page:
-\`\`\`html
-${html}
-\`\`\`
-
-Now make the JavaScript for the page.
-Use let and const for variable names.
-Use element.onclick for event handlers.
-Use console.log to log steps as they happen.
-Make sure to define all the functions from the plan.
-Do not use DOMContentLoaded or window.onload.
-Only output the JavaScript and nothing else.
-Output the JavaScript code inside a code block like this:
-\`\`\`javascript
-Code Here
-\`\`\``;
-
-    const { content: result } = await chat([sysMsg, { role: 'user', content }], { stop: ['```\n'] });
-    if (result.includes('<script>')) return extractSection(result, '<script>', '</script>');
-    if (result.includes('```javascript')) return extractSection(result, '```javascript', '```');
-    if (result.includes('```')) return extractSection(result, '```', '```');
-    return result;
-}
-
-async function makeCSS(prompt, { name }, plan, html, sysMsg = PREFIX_MESSAGE) {
-    const content = `I'm planning to make a web page called ${name} with the following description:
-${prompt}
-
-Here's the HTML for the page:
-\`\`\`html
-${html}
-\`\`\`
-
-Here are the more detailed plans:
-${plan}
-
-Follow just the CSS related plans.
-
-Now make the CSS for the page.
-Use flexbox or grid for layout if needed.
-Keep it minimal and functional.
-Focus on layout, spacing, and basic styling.
-Only provide the CSS and nothing else.
-Output the CSS code inside a code block like:
-\`\`\`css
-Code Here
-\`\`\``;
-
-    const result = await chat([sysMsg, { role: 'user', content }], { stop: ['```\n'] });
-    let css = result.content;
-    if (css.includes('```css')) css = extractSection(css, '```css', '```');
-    else if (css.includes('```')) css = extractSection(css, '```', '```');
-    if (css.includes('<style>')) css = extractSection(css, '<style>', '</style>');
-    return css;
 }

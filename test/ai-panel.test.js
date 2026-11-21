@@ -1,0 +1,106 @@
+// The Create with AI panel: the grip that makes the prompt taller sits in
+// the box's bottom right corner, the panel's scroll boxes show no bar, it
+// drops down once the steps are done, and it can say AI memory has news.
+// While the steps run, the draft keeps the page as it was before them, so a
+// reload never finds one pane new and two old.
+import { describe, it } from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+
+const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
+const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
+const generator = await readFile(new URL("../ai-generator.js", import.meta.url), "utf8");
+
+// One rule's declarations, by its selector.
+function rule(selector) {
+  const start = css.indexOf(`\n${selector} {`);
+  assert.ok(start !== -1, `${selector} is styled`);
+  return css.slice(start, css.indexOf("}", start));
+}
+
+describe("the prompt box", () => {
+  // It was the prompt that grew, so its grip sat at the prompt's own corner:
+  // halfway down the box's side, above the model menu.
+  it("grows as one box, its grip in the bottom right corner", () => {
+    assert.match(rule(".ai-prompt"), /resize: vertical;/);
+    assert.match(rule(".ai-prompt"), /overflow: hidden;/);
+    assert.match(rule("#aiPromptBox"), /resize: none;/);
+    assert.match(rule("#aiPromptBox"), /flex: 1 1 auto;/);
+  });
+});
+
+describe("the panel's scroll boxes", () => {
+  it("scroll without a bar", () => {
+    assert.match(css, /#ai-container,\n#ai-container \*,\n\.ai-dialog,\n\.ai-dialog \* \{\n    scrollbar-width: none;\n\}/);
+    assert.match(css, /#ai-container::-webkit-scrollbar,\n#ai-container \*::-webkit-scrollbar,[\s\S]*?\{\n    display: none;\n\}/);
+  });
+});
+
+describe("the panel once the steps are done", () => {
+  // It dropped down by itself for a while, and people lost the status, Undo
+  // and Retry they were about to use.
+  it("stays open: only Create with AI closes it", () => {
+    assert.doesNotMatch(generator, /dropPanel|collapseAfter|classList\.add\('closing'\)/);
+    assert.doesNotMatch(css, /#ai-container\.closing|ai-drop/);
+    const hides = generator.match(/aiContainer\.classList\.(?:toggle|add)\('hidden'[^)]*\)/g) || [];
+    assert.deepEqual(hides, ["aiContainer.classList.toggle('hidden', !open)"]);
+  });
+
+  it("folds the name and the plan to one line, which opens them again", () => {
+    assert.match(html, /<button id="ai-live-toggle" type="button" aria-expanded="true" aria-controls="ai-live-text">/);
+    assert.match(generator, /setStatus\('Done\. The page is ready\.', 'done'\);\n\s+foldLive\(`\$\{STEPS\.length\} steps done: /);
+    assert.match(generator, /aiLiveToggle\.addEventListener\('click', \(\) => setLiveOpen\(aiLive\.classList\.contains\('closed'\)\)\);/);
+    assert.match(css, /#ai-live\.closed #ai-live-text \{\n\s+display: none;/);
+    // A new step's words open it again.
+    assert.match(generator, /aiLiveLabel\.textContent = label;\n\s+setLiveOpen\(true\);/);
+  });
+});
+
+describe("the settings icon", () => {
+  it("opens Settings > AI / LLMs from the panel, in a new tab", () => {
+    const link = /<a id="ai-settings"[^>]*>/.exec(html)?.[0];
+    assert.ok(link, "the link is in the panel");
+    assert.match(link, /href="peersky:\/\/settings\/llm"/);
+    assert.match(link, /target="_blank"/);
+    assert.match(link, /aria-label="AI \/ LLM settings"/);
+    assert.ok(html.indexOf('id="ai-settings"') > html.indexOf('id="ai-container"'));
+    assert.match(css, /\.ai-settings::before \{[^}]*--icon-gear/);
+  });
+});
+
+describe("a run stopped by a reload", () => {
+  it("shows as a status, never as words in the panes", () => {
+    const shown = generator.slice(generator.indexOf("function showStopped("), generator.indexOf("function retryStopped("));
+    assert.match(shown, /setStatus\(`\$\{stoppedText\(stoppedJob\)\} The panes were not changed\.`\);/);
+    assert.doesNotMatch(shown, /CodeArea\.value\s*=|livePane|update\(\)/);
+  });
+});
+
+describe("news in AI memory", () => {
+  it("has a quiet place in the panel, with Update and Dismiss", () => {
+    assert.match(html, /<div id="ai-suggest" class="ai-suggest hidden" role="status">/);
+    assert.match(html, /<button id="ai-suggest-update"[^>]*>Update<\/button>/);
+    assert.match(html, /<button id="ai-suggest-dismiss"[^>]*>Dismiss<\/button>/);
+  });
+});
+
+describe("the draft while the steps run", () => {
+  it("keeps the panes as they were until every step is done", async () => {
+    const dweb = await readFile(new URL("../dweb.js", import.meta.url), "utf8");
+    assert.match(dweb, /export function holdDraft\(panes\)/);
+    assert.match(dweb, /html: heldPanes \? heldPanes\.html : htmlCodeArea\.value,/);
+    assert.match(dweb, /javascript: heldPanes \? heldPanes\.js : javascriptCodeArea\.value,/);
+    // Held from the start of a run, let go once it is over.
+    assert.match(generator, /undoTo = undoTo \?\? before;\n    \/\/ [^\n]*\n    holdDraft\(undoTo\);/);
+    assert.match(generator, /setBusy\(false\);\n    releaseDraft\(\);/);
+  });
+});
+
+describe("a model that repeats itself", () => {
+  it("is stopped as a step streams, its pane put back, and said plainly with Retry step", () => {
+    // The panes are code, judged as code.
+    assert.match(generator, /loop = findLoop\(stripThink\(content\), \{ code: !!step\.pane \}\);\n\s+if \(loop\) \{\n\s+controller\.abort\(\);/);
+    assert.match(generator, /jobs\.end\(jobId, 'loop'\);/);
+    assert.match(generator, /setStatus\(LOOP_STOPPED, 'error'\);\n\s+statusButton\(at > 0 \? `Retry step \$\{at \+ 1\}` : 'Retry', retryStep\);/);
+  });
+});

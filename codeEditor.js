@@ -43,11 +43,34 @@ function createEditor(selector, mode) {
 
     // Replay edits as an `input` event so the listeners already bound to the
     // textareas -- live preview here, draft autosave in dweb.js -- still fire.
+    // Not while Create with AI writes into a pane: then the preview catches up
+    // now and then, and the draft keeps the page as it was until the pane is
+    // done.
     editor.on('change', () => {
+        if (liveWriters) {
+            previewSoon();
+            return;
+        }
         textarea.dispatchEvent(new Event('input', { bubbles: true }));
     });
 
     return editor;
+}
+
+// Panes Create with AI is writing into right now.
+let liveWriters = 0;
+let previewTimer = null;
+// How often the preview is drawn while a pane is written.
+const LIVE_PREVIEW_MS = 600;
+
+function previewSoon() {
+    if (previewTimer) {
+        return;
+    }
+    previewTimer = setTimeout(() => {
+        previewTimer = null;
+        update();
+    }, LIVE_PREVIEW_MS);
 }
 
 // A published copy of PeerPad can end up served without its lib/ folder. Leave
@@ -85,6 +108,119 @@ if (hasCodeMirror) {
     console.warn('[codeEditor] CodeMirror did not load; falling back to plain textareas.');
 }
 
+// Create with AI writing into a pane as the words come. The pane is read
+// only meanwhile, and its undo history gets one step for all of it: from
+// what it held before to what it holds at the end.
+//   show(text)    the answer so far
+//   finish(text)  the whole answer, as one edit
+//   revert()      the pane as it was
+//   leave()       the pane as it is now, as when Clear emptied it
+export function livePane(selector) {
+    const textarea = $(selector);
+    const editor = editors[selector];
+    const doc = editor ? editor.getDoc() : null;
+    const before = textarea.value;
+    const history = doc ? doc.getHistory() : null;
+    const wasReadOnly = editor ? editor.getOption('readOnly') : textarea.readOnly;
+    let shown = before;
+    let open = true;
+    liveWriters += 1;
+    if (editor) {
+        editor.setOption('readOnly', true);
+    } else {
+        textarea.readOnly = true;
+    }
+
+    // The pane follows the words down only while it is at its end, so it can
+    // be scrolled up and read meanwhile.
+    function show(text) {
+        // The pane keeps "\n" alone, so compare like with like.
+        text = String(text).replace(/\r\n?/g, '\n');
+        if (!open || text === shown) {
+            return;
+        }
+        if (!editor) {
+            textarea.value = text;
+            shown = text;
+            previewSoon();
+            return;
+        }
+        const info = editor.getScrollInfo();
+        const atEnd = info.top + info.clientHeight >= info.height - 24;
+        editor.operation(() => {
+            if (shown !== before && text.startsWith(shown) && doc.getValue() === shown) {
+                doc.replaceRange(text.slice(shown.length), doc.posFromIndex(shown.length));
+            } else {
+                doc.setValue(text);
+            }
+        });
+        shown = text;
+        if (atEnd) {
+            editor.scrollTo(null, editor.getScrollInfo().height);
+        }
+    }
+
+    function close() {
+        if (!open) {
+            return false;
+        }
+        open = false;
+        liveWriters = Math.max(0, liveWriters - 1);
+        if (editor) {
+            editor.setOption('readOnly', wasReadOnly);
+        } else {
+            textarea.readOnly = wasReadOnly;
+        }
+        return true;
+    }
+
+    // Back to before without a trace in the history, then the new text as
+    // one change, which Cmd+Z takes back.
+    function finish(text) {
+        if (!open) {
+            return;
+        }
+        if (editor) {
+            const scroll = editor.getScrollInfo();
+            editor.operation(() => {
+                doc.setValue(before);
+                doc.setHistory(history);
+            });
+            close();
+            doc.setValue(text);
+            editor.scrollTo(scroll.left, scroll.top);
+        } else {
+            close();
+            textarea.value = text;
+            textarea.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+    }
+
+    function revert() {
+        if (!open) {
+            return;
+        }
+        if (editor) {
+            editor.operation(() => {
+                doc.setValue(before);
+                doc.setHistory(history);
+            });
+        } else {
+            textarea.value = before;
+        }
+        close();
+        update();
+    }
+
+    function leave() {
+        if (close()) {
+            update();
+        }
+    }
+
+    return { show, finish, revert, leave };
+}
+
 // Attach event listeners directly using the $ selector function
 [$('#htmlCode'), $('#javascriptCode'), $('#cssCode')].forEach(element => {
     element.addEventListener('input', () => update());
@@ -100,6 +236,28 @@ export let basicCSS = `
         color: #000000;
     }
 `;
+
+// The preview is sandboxed with an origin of its own, where the browser's
+// storage throws. Pages that keep things in localStorage or sessionStorage
+// get a store that lasts until the next redraw instead of failing.
+const STORAGE_SHIM = `(function () {
+  function store () {
+    var items = new Map();
+    return {
+      getItem: function (k) { k = String(k); return items.has(k) ? items.get(k) : null; },
+      setItem: function (k, v) { items.set(String(k), String(v)); },
+      removeItem: function (k) { items.delete(String(k)); },
+      clear: function () { items.clear(); },
+      key: function (i) { return Array.from(items.keys())[i] ?? null; },
+      get length () { return items.size; }
+    };
+  }
+  ['localStorage', 'sessionStorage'].forEach(function (name) {
+    try { void window[name]; } catch (e) {
+      try { Object.defineProperty(window, name, { value: store(), configurable: true }); } catch (e2) {}
+    }
+  });
+})();`;
 
 // CSS for iframe preview: Use current theme colors
 function getPreviewCSS() {
@@ -136,6 +294,7 @@ export function update() {
     <html lang="en">
     <head>
         <meta charset="utf-8">
+        <script>${STORAGE_SHIM}</script>
         <style>${getPreviewCSS()}</style>
         <style>${cssCode}</style>
     </head>
@@ -146,6 +305,7 @@ export function update() {
     </html>
     `;
     
+    keepFocus();
     // srcdoc rather than document.write. write() reuses the preview's existing
     // window, so a top-level const, let or class from the previous keystroke is
     // still bound and the next rebuild dies on "already been declared" -- which
@@ -153,6 +313,25 @@ export function update() {
     // navigation hands the preview a fresh global every time, and clears any
     // timers the last version left running.
     iframe.srcdoc = iframeContent;
+}
+
+// A page in the preview that focuses something as it loads took the focus
+// from the pane or the prompt being typed in, at every redraw, and with Create
+// with AI writing that is every moment. It goes back where it was.
+function keepFocus() {
+    const had = document.activeElement;
+    if (!had || had === iframe || had === document.body) {
+        return;
+    }
+    const giveBack = () => {
+        if (document.activeElement === iframe && had.isConnected) {
+            had.focus({ preventScroll: true });
+        }
+    };
+    iframe.addEventListener('load', () => {
+        giveBack();
+        setTimeout(giveBack, 250);
+    }, { once: true });
 }
 
 // Show or hide the loading spinner

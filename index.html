@@ -1,10 +1,12 @@
-<meta lang="en">
+<!DOCTYPE html>
+<html lang="en">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <link rel="icon" type="image/png" href="peersky://static/assets/peerpad.ico" />
 <title>PeerPad</title>
 <link rel="stylesheet" type="text/css" href="./lib/codemirror/codemirror.min.css">
 <link rel="stylesheet" type="text/css" href="styles.css">
+<link rel="stylesheet" type="text/css" href="model-menu.css">
 <style>
     #titleInput.hidden {
         display: none;
@@ -16,7 +18,7 @@
         <div class="emoji-loader"> ↻ </div>
     </div>
     <div class="grid-container">
-        
+
         <!-- Text area for Html Code -->
         <textarea id="htmlCode" placeholder="Type HTML code here" spellcheck="false"></textarea>
 
@@ -27,44 +29,83 @@
         <textarea id="cssCode" placeholder="Type CSS code here" spellcheck="false"></textarea>
 
         <!-- Iframe for Code Output -->
-        <iframe id="viewer"></iframe>
-    
+        <!-- The preview runs code from anywhere: fetched pages and the AI.
+             Without allow-same-origin it has an origin of its own, so it
+             cannot reach PeerPad or PeerSky's AI and memory. -->
+        <iframe id="viewer" sandbox="allow-scripts allow-forms allow-modals allow-popups" referrerpolicy="no-referrer"></iframe>
+
     </div>
-    <div id="dweb-container">
-        <div>
-            <label for="protocolSelect">
-                <select id="protocolSelect">
-                    <option value="hyper" selected>hyper://</option>
-                    <option value="ipfs">ipfs://</option>
-                </select>
-            </label>
-            <input type="text" id="titleInput" placeholder="Project title" class="hidden">
-            <button id="uploadButton">Publish</button>
-            <button id="clearDraftButton">Clear</button>
+    <section id="dweb-bottom">
+        <div id="dweb-container">
+            <div class="publish-controls">
+                <label for="protocolSelect">
+                    <select id="protocolSelect" aria-label="Publish with">
+                        <option value="hyper" selected>hyper://</option>
+                        <option value="ipfs">ipfs://</option>
+                    </select>
+                </label>
+                <input type="text" id="titleInput" placeholder="Project title" aria-label="Project title" class="hidden">
+                <button id="uploadButton" class="bar-button primary" type="button">Publish</button>
+                <button id="clearDraftButton" class="bar-button" type="button" title="Empty the three panes">Clear</button>
+            </div>
+            <div id="ai-toggle-container">
+                <button id="toggleAiButton" type="button" aria-expanded="false" aria-controls="ai-container">
+                    <span class="ai-toggle-icon" aria-hidden="true"></span>
+                    <span>Create with AI</span>
+                </button>
+            </div>
+            <div id="fetchContainer">
+                <input id="fetchCidInput" type="text" placeholder="hyper://, ipfs:// or https:// URL" aria-label="Address to fetch into the panes">
+                <button id="fetchButton" class="bar-button" type="button">Fetch</button>
+            </div>
         </div>
-        <div id="ai-toggle-container">
-            <button id="toggleAiButton">🤖 Create with AI</button>
-        </div>
-        <div id="fetchContainer">
-            <input id="fetchCidInput" type="text" placeholder="Enter ipfs:// or hyper:// URL">
-            <button id="fetchButton">Fetch</button>
-        </div>
-    </div>
-    <ul id="uploadListBox"></ul>
-    
-    <!-- AI Generation Section -->
-    <div id="ai-container" class="hidden">
-        <textarea id="aiPromptBox" rows="3">Create a simple page with a blue background and a red “Spider-Man” text in the center. When the user clicks this text, add a new “🕸️” emoji to the page at a random position on the screen.</textarea>
-        <div id="ai-buttons">
-            <button id="generateButton">✨ Generate</button>
-            <button id="showAiLog">📋 Open Logs</button>
-        </div>
-    </div>
-    
+        <ul id="uploadListBox"></ul>
+
+        <!-- AI Generation Section -->
+        <section id="ai-container" class="hidden" aria-labelledby="ai-title">
+            <div class="ai-head">
+                <h2 id="ai-title">Create with AI</h2>
+                <p id="ai-hint">Builds a page from a description. It replaces the three panes.</p>
+                <a id="ai-settings" class="ai-settings" href="peersky://settings/llm" target="_blank" rel="noopener" aria-label="AI / LLM settings" title="AI / LLM settings"></a>
+            </div>
+            <div id="ai-suggest" class="ai-suggest hidden" role="status">
+                <p id="ai-suggest-text"></p>
+                <div class="ai-suggest-actions">
+                    <button id="ai-suggest-update" class="bar-button" type="button">Update</button>
+                    <button id="ai-suggest-dismiss" class="bar-button quiet" type="button">Dismiss</button>
+                </div>
+            </div>
+            <div class="ai-prompt">
+                <textarea id="aiPromptBox" rows="3" aria-labelledby="ai-title" aria-describedby="ai-hint" placeholder="Describe the page you want">Create a simple page with a blue background and a red “Spider-Man” text in the center. When the user clicks this text, add a new “🕸️” emoji to the page at a random position on the screen.</textarea>
+                <div class="ai-prompt-bar">
+                    <div id="ai-model" class="ai-model"></div>
+                </div>
+            </div>
+            <div id="ai-buttons">
+                <button id="generateButton" class="bar-button primary" type="button" title="Generate (Ctrl/Cmd+Enter)">Generate</button>
+                <button id="sendPromptButton" class="bar-button hidden" type="button" title="Send this prompt too (Ctrl/Cmd+Enter)">Send</button>
+                <p id="ai-status" role="status"></p>
+                <button id="showAiLog" class="bar-button quiet" type="button">Logs</button>
+            </div>
+            <!-- The name and the plan as the model writes them; the code goes into the panes.
+                 Once the steps are done it closes to one line, which opens it again. -->
+            <div id="ai-live" class="hidden">
+                <button id="ai-live-toggle" type="button" aria-expanded="true" aria-controls="ai-live-text">
+                    <span class="ai-live-arrow" aria-hidden="true"></span>
+                    <span id="ai-live-label">Plan</span>
+                </button>
+                <p id="ai-live-text"></p>
+            </div>
+        </section>
+    </section>
+
     <!-- AI Logs Dialog -->
-    <dialog id="aiLogDialog">
+    <dialog id="aiLogDialog" class="ai-dialog" aria-labelledby="aiLogTitle">
+        <div class="ai-dialog-head">
+            <h2 id="aiLogTitle">AI logs</h2>
+            <button id="closeAiLog" class="ai-dialog-close" type="button" aria-label="Close" title="Close"></button>
+        </div>
         <dl id="aiLogs"></dl>
-        <button id="closeAiLog">Close</button>
     </dialog>
 </main>
 

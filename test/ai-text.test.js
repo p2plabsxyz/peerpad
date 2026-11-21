@@ -1,0 +1,103 @@
+// The five steps PeerPad's AI takes to build a page, and what it makes of
+// each answer.
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+
+import { STEPS, codeFrom, liveCode, nameFrom, errorText, needsSettings, stepRequest, stripThink, deltaText } from '../ai-text.js';
+import { streamChat } from '../ai-run.js';
+
+const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+describe('the five steps', () => {
+    it('names, plans, then writes the HTML, the JavaScript and the CSS into their panes', () => {
+        assert.deepEqual(STEPS.map((s) => s.key), ['name', 'plan', 'html', 'js', 'css']);
+        assert.deepEqual(STEPS.map((s) => s.pane || null), [null, null, '#htmlCode', '#javascriptCode', '#cssCode']);
+    });
+
+    it('sends each step what the steps before it made', () => {
+        const done = { name: { name: 'Fast Animal Facts' }, plan: 'A table of animals.', html: '<table id="animals"></table>' };
+        const sys = { role: 'system', content: 'sys' };
+        const css = stepRequest('css', 'the 10 fastest animals', done, sys);
+        assert.equal(css.messages[0], sys);
+        assert.match(css.messages[1].content, /Fast Animal Facts/);
+        assert.match(css.messages[1].content, /<table id="animals"><\/table>/);
+        assert.match(css.messages[1].content, /A table of animals\./);
+        assert.deepEqual(css.stop, ['```\n']);
+        assert.equal(stepRequest('name', 'x', {}, sys).messages.length, 1);
+        assert.deepEqual(stepRequest('html', 'x', done, sys).stop, ['<script']);
+        // Code steps may write past PeerSky's default of 2048 tokens.
+        for (const key of ['html', 'js', 'css']) assert.equal(stepRequest(key, 'x', done, sys).maxTokens, 4096);
+        assert.equal(stepRequest('name', 'x', {}, sys).maxTokens, 256);
+    });
+
+    it('reads the name, or makes one up', () => {
+        assert.deepEqual(nameFrom('Sure! {"name":"Spider Web Wonder"}'), { name: 'Spider Web Wonder' });
+        assert.deepEqual(nameFrom('no json here'), { name: 'Generated Page' });
+        assert.deepEqual(nameFrom('{"name": 3}'), { name: 'Generated Page' });
+    });
+});
+
+describe('the code in an answer', () => {
+    it('takes what the first code block holds', () => {
+        assert.equal(codeFrom('Here you go:\n```css\nbody { margin: 0; }\n```\nEnjoy', 'style'), 'body { margin: 0; }');
+        assert.equal(codeFrom('```javascript\nlet a = 1;', 'script'), 'let a = 1;');
+        assert.equal(codeFrom('<script>let b = 2;</script>', 'script'), 'let b = 2;');
+        assert.equal(codeFrom('<main id="app"></main>'), '<main id="app"></main>');
+    });
+
+    it('shows code in a pane only once it is code', () => {
+        assert.equal(liveCode(''), null);
+        assert.equal(liveCode('Sure, here is'), null);
+        assert.equal(liveCode('```ht'), null);
+        assert.equal(liveCode('```html\n'), null);
+        assert.equal(liveCode('```html\n<h1>Fa'), '<h1>Fa');
+        assert.equal(liveCode('<main>\n  <h1>Fastest'), '<main>\n  <h1>Fastest');
+        assert.equal(liveCode('```css\nbody {\n  color: red;', 'style'), 'body {\n  color: red;');
+    });
+
+    it('keeps a thinking model\'s thoughts out', () => {
+        assert.equal(stripThink('<think>hmm</think>\n<b>hi</b>'), '<b>hi</b>');
+        assert.equal(deltaText({ content: 'a', reasoning_content: 'b' }), 'a');
+        assert.equal(deltaText('c'), 'c');
+    });
+});
+
+describe('a step that takes long', () => {
+    // His "10 fastest animals" site stopped on step 5, the CSS, with "The
+    // request took too long": the AI mesh gives a request on another device
+    // ten minutes in all, however steadily its words come. PeerPad's own wait
+    // starts again with each piece, so it never ends a step that is writing.
+    it('carries on past any fixed deadline while the words keep coming', async () => {
+        const pieces = 15;
+        let n = 0;
+        const bridge = {
+            chatStream: async () => 1,
+            iteratorNext: async () => {
+                if (n >= pieces) return { done: true };
+                await wait(30);
+                return { done: false, value: { content: `.c${n++} { }\n` } };
+            },
+            iteratorReturn: async () => {}
+        };
+        let css = '';
+        const started = Date.now();
+        await streamChat({}, new AbortController().signal, (v) => { css += v.content; }, { bridge, firstMs: 100, nextMs: 100 });
+        assert.ok(Date.now() - started > 300, 'longer than three waits in all');
+        assert.equal(css.split('\n').filter(Boolean).length, pieces);
+    });
+
+    it('says so plainly when the mesh gives up on it', () => {
+        assert.equal(errorText(new Error("Error invoking remote method 'llm-iterate-next': Error: The request took too long")), 'The model took too long. The device running it may be busy or slow.');
+        assert.match(errorText(new Error('The model sent nothing for 2 minutes, so this stopped.')), /sent nothing for 2 minutes/);
+        assert.equal(errorText(new Error('llama.cpp stopped while answering: 24.23 I srv operator(): cleaning up before exit...')), 'The model stopped while it was writing.');
+        assert.ok(needsSettings('LLM API is disabled'));
+    });
+
+    it('offers to run the step that failed again', async () => {
+        const source = await readFile(new URL('../ai-generator.js', import.meta.url), 'utf8');
+        assert.match(source, /statusButton\(at > 0 \? `Retry step \$\{at \+ 1\}` : 'Retry', retryStep\);/);
+        assert.match(source, /record\.resume = \{ done, from: at \};/);
+        assert.doesNotMatch(source, /innerHTML|insertAdjacentHTML|outerHTML/);
+    });
+});

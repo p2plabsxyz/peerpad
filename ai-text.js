@@ -1,0 +1,231 @@
+// The text side of Create with AI, apart from the page so it can be tested
+// without one: the five steps of a page and what each asks the model, the
+// code in an answer, and what an error tells a person.
+
+export const SYSTEM_PROMPT = 'You are a programmer\'s assistant that helps users create simple web pages.';
+
+// The five steps of a page, one answer each. A step with a pane writes into
+// it as the words come.
+export const STEPS = [
+    { key: 'name', label: 'Naming the page' },
+    { key: 'plan', label: 'Planning it' },
+    { key: 'html', label: 'Writing the HTML', pane: '#htmlCode' },
+    { key: 'js', label: 'Writing the JavaScript', pane: '#javascriptCode', tag: 'script' },
+    { key: 'css', label: 'Writing the CSS', pane: '#cssCode', tag: 'style' }
+];
+
+// The message alone, without what Electron wraps around an error from
+// PeerSky, and the network's own words for a server that is gone put plainly.
+export function errorText(error) {
+    const message = String(error?.message || error || 'Something went wrong')
+        .replace(/^Error invoking remote method '[^']*': /, '')
+        .replace(/^[A-Za-z]*Error: /, '')
+        .replace(/^Unable to generate chat (stream|completion): /, 'Model error: ');
+    if (/^(fetch failed|connect ECONNREFUSED)/i.test(message)) return 'Could not reach the model. Check that it is running.';
+    if (/^(terminated|other side closed|socket hang up)/i.test(message)) return 'The answer was cut off. Try again.';
+    // The AI mesh gives a request on another device so long in all.
+    if (/^The (request|pipeline) took too long/.test(message)) return 'The model took too long. The device running it may be busy or slow.';
+    // The engine's words come with llama.cpp's own log lines after them.
+    if (/^llama\.cpp stopped/.test(message)) return 'The model stopped while it was writing.';
+    return message;
+}
+
+// Errors that the AI settings fix: no model yet, AI turned off, a model that
+// cannot be reached, or one that sends the person there.
+export function needsSettings(message) {
+    return /^(No model yet|LLM API is disabled|Could not reach the model)/.test(message) || /Settings > AI \/ LLMs/.test(message);
+}
+
+// A model that thinks inside its answer starts with <think>...</think>. The
+// answer is what comes after it, and nothing while the thinking is open.
+export function stripThink(text) {
+    const value = String(text ?? '');
+    const match = /^\s*<think>[\s\S]*?(?:<\/think>\s*([\s\S]*))?$/.exec(value);
+    if (!match) return value;
+    return match[1] ?? '';
+}
+
+// One piece of a streamed answer: a string, or an object whose content is
+// the answer. A thinking model's reasoning comes apart and is left out.
+export function deltaText(value) {
+    if (typeof value === 'string') return value;
+    return typeof value?.content === 'string' ? value.content : '';
+}
+
+export function extractSection(content, startText, endText) {
+    const startIdx = content.indexOf(startText);
+    if (startIdx === -1) return content;
+    const start = startIdx + startText.length;
+    const end = content.indexOf(endText, start);
+    if (end === -1) return content;
+    return content.slice(start, end);
+}
+
+// The name in the first step's answer: {"name":"..."}.
+export function nameFrom(reply) {
+    const data = extractSection(String(reply || ''), '{', '}');
+    try {
+        const name = JSON.parse('{' + data + '}').name;
+        if (typeof name === 'string' && name.trim()) return { name: name.trim().slice(0, 120) };
+    } catch { }
+    return { name: 'Generated Page' };
+}
+
+// The code in a reply: what its first fenced block holds, without the
+// language name after the fence, also when the stop word cut the closing
+// fence off. A reply with no fence is all code. Inside <script> or <style>,
+// what the tag holds.
+export function codeFrom(reply, tag) {
+    let code = reply;
+    const open = reply.indexOf('```');
+    if (open !== -1) {
+        const lineEnd = reply.indexOf('\n', open);
+        const start = lineEnd === -1 ? reply.length : lineEnd + 1;
+        const close = reply.indexOf('```', start);
+        code = reply.slice(start, close === -1 ? reply.length : close);
+    }
+    if (tag) {
+        const inner = new RegExp('<' + tag + '[^>]*>([\\s\\S]*?)(?:</' + tag + '>|$)', 'i').exec(code);
+        if (inner) code = inner[1];
+    }
+    return code.replace(/^\s*\n/, '').trimEnd();
+}
+
+// The code so far of a reply still coming, for its pane, or null while it is
+// too soon to tell code from the words a model may put before it. A pane
+// that showed those would empty again when the code began.
+export function liveCode(reply, tag) {
+    const text = String(reply || '');
+    const fence = text.indexOf('```');
+    if (fence === -1) {
+        const start = text.trimStart();
+        if (!start) return null;
+        if (!start.startsWith('<') && text.length < 160) return null;
+    } else if (text.indexOf('\n', fence) === -1) {
+        return null;
+    }
+    const code = codeFrom(text, tag);
+    return code.trim() ? code : null;
+}
+
+export function metadataPrompt(description) {
+    return `I have a web page I'm trying to make with the following description:
+${description}
+
+I want you to come up with a descriptive name for this page.
+Make it whimsical and include the main function.
+
+Output in the form of a JSON object that looks like this:
+{"name":"Name here"}`;
+}
+
+export function planPrompt(description, { name }) {
+    return `I would like to make a web page that does the following:
+${description}
+
+I'm going to call it "${name}".
+Plan how this page should work step by step.
+You cannot rely on external files, if you need an image use a unicode symbol, emoji, or make an inline SVG.
+Assume the general structure is taken care of, focus on the contents.
+What elements do we need in the HTML and what are their IDs?
+What function names do we need in the JavaScript?
+How should we style layout with CSS?
+Do we need user input via forms or keyboard and mouse?
+Do not write any code, just the high level description.
+Do not provide an example.`;
+}
+
+export function htmlPrompt(prompt, { name }, plan) {
+    return `I'm planning to make a web page called ${name} with the following description:
+${prompt}
+
+Here are the more detailed plans:
+${plan}
+
+Now make the HTML for the page.
+Just output the body content, don't include html, head, body tags.
+You can call JS functions from event handlers like onclick.
+Use HTML5 semantic elements where appropriate.
+Use the id attribute for elements that will be dynamically modified by JavaScript.
+Don't use images unless the user told you their URLs.
+Instead of images make SVG or use an emoji.
+Make sure to define all elements from the plan.
+Don't include any script tags or styles.
+No inline CSS either.
+Output only the HTML code.`;
+}
+
+export function jsPrompt(prompt, { name }, plan, html) {
+    return `I'm planning to make a web page called ${name} with the following description:
+${prompt}
+
+Here are the more detailed plans:
+${plan}
+
+Only follow the JavaScript related plans.
+
+Here's the HTML for the page:
+\`\`\`html
+${html}
+\`\`\`
+
+Now make the JavaScript for the page.
+Use let and const for variable names.
+Use element.onclick for event handlers.
+Use console.log to log steps as they happen.
+Make sure to define all the functions from the plan.
+Do not use DOMContentLoaded or window.onload.
+Only output the JavaScript and nothing else.
+Output the JavaScript code inside a code block like this:
+\`\`\`javascript
+Code Here
+\`\`\``;
+}
+
+export function cssPrompt(prompt, { name }, plan, html) {
+    return `I'm planning to make a web page called ${name} with the following description:
+${prompt}
+
+Here's the HTML for the page:
+\`\`\`html
+${html}
+\`\`\`
+
+Here are the more detailed plans:
+${plan}
+
+Follow just the CSS related plans.
+
+Now make the CSS for the page.
+Use flexbox or grid for layout if needed.
+Keep it minimal and functional.
+Focus on layout, spacing, and basic styling.
+Only provide the CSS and nothing else.
+Output the CSS code inside a code block like:
+\`\`\`css
+Code Here
+\`\`\``;
+}
+
+// What each step sends, from the page's description and the steps before it.
+// How much each step may write. PeerSky's default of 2048 tokens cut a
+// long page's HTML, JS or CSS off part way.
+export const STEP_TOKENS = { name: 256, plan: 1024, html: 4096, js: 4096, css: 4096 };
+
+export function stepRequest(key, description, done, sysMsg) {
+    const system = sysMsg || { role: 'system', content: SYSTEM_PROMPT };
+    switch (key) {
+        case 'name':
+            return { messages: [{ role: 'user', content: metadataPrompt(description) }], maxTokens: STEP_TOKENS.name };
+        case 'plan':
+            return { messages: [system, { role: 'user', content: planPrompt(description, done.name) }], stop: ['```'], maxTokens: STEP_TOKENS.plan };
+        case 'html':
+            return { messages: [system, { role: 'user', content: htmlPrompt(description, done.name, done.plan) }], stop: ['<script'], maxTokens: STEP_TOKENS.html };
+        case 'js':
+            return { messages: [system, { role: 'user', content: jsPrompt(description, done.name, done.plan, done.html) }], stop: ['```\n'], maxTokens: STEP_TOKENS.js };
+        case 'css':
+            return { messages: [system, { role: 'user', content: cssPrompt(description, done.name, done.plan, done.html) }], stop: ['```\n'], maxTokens: STEP_TOKENS.css };
+        default:
+            throw new Error('Unknown step: ' + key);
+    }
+}

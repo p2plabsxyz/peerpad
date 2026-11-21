@@ -87,6 +87,7 @@ const cssCodeArea = $('#cssCode');
 const javascriptCodeArea = $('#javascriptCode');
 const titleInput = $('#titleInput');
 const clearDraftButton = $('#clearDraftButton');
+const uploadListBox = $('#uploadListBox');
 
 // Read protocol from URL param or localStorage, default to 'ipfs'
 const urlParams = new URLSearchParams(window.location.search);
@@ -125,11 +126,25 @@ async function getDraftDriveUrl() {
     return draftDrivePending;
 }
 
+// While Create with AI writes a page, the draft keeps the panes as they were
+// before it began, until every step is done: a reload in the middle then
+// finds the page as it was, not one pane new and two old.
+let heldPanes = null;
+
+export function holdDraft(panes) {
+    heldPanes = panes ? { html: String(panes.html ?? ''), css: String(panes.css ?? ''), js: String(panes.js ?? '') } : null;
+}
+
+export function releaseDraft() {
+    heldPanes = null;
+    scheduleDraftSave();
+}
+
 function buildDraftPayload() {
     return {
-        html: htmlCodeArea.value,
-        css: cssCodeArea.value,
-        javascript: javascriptCodeArea.value,
+        html: heldPanes ? heldPanes.html : htmlCodeArea.value,
+        css: heldPanes ? heldPanes.css : cssCodeArea.value,
+        javascript: heldPanes ? heldPanes.js : javascriptCodeArea.value,
         title: titleInput.value,
         protocol: protocolSelect.value,
         updatedAt: Date.now()
@@ -314,6 +329,7 @@ uploadButton.addEventListener('click', assembleCode);
 
 if (clearDraftButton) {
     clearDraftButton.addEventListener('click', async () => {
+        heldPanes = null;
         htmlCodeArea.value = '';
         cssCodeArea.value = '';
         javascriptCodeArea.value = '';
@@ -456,9 +472,14 @@ function addURL(url) {
     uploadListBox.appendChild(listItem);
 }
 
+// Built as text: the title and the error are not markup, and rewriting the
+// list's HTML dropped the Copy buttons of the links above.
 function addError(name, text) {
     console.log(`[addError] Error in ${name}: ${text}`);
-    uploadListBox.innerHTML += `<li class="log">Error in ${name}: ${text}</li>`;
+    const listItem = document.createElement('li');
+    listItem.className = 'log';
+    listItem.textContent = `Error in ${name}: ${text}`;
+    uploadListBox.appendChild(listItem);
 }
 
 // The fetchFromDWeb function detects which protocol is used and fetches the content
@@ -469,8 +490,9 @@ async function fetchFromDWeb(url) {
         return;
     }
 
-    if (!url.startsWith('ipfs://') && !url.startsWith('hyper://')) {
-        alert("Invalid protocol. URL must start with ipfs:// or hyper://");
+    // The same addresses P2PMD fetches from, as the box says.
+    if (!/^(hyper|ipfs|https?):\/\//i.test(url)) {
+        alert("Use a hyper://, ipfs:// or https:// URL.");
         return;
     }
 
@@ -487,7 +509,7 @@ async function fetchFromDWeb(url) {
 
 // Modified event listener for fetchButton
 fetchButton.addEventListener('click', () => {
-    const cidOrName = fetchCidInput.value;
+    const cidOrName = fetchCidInput.value.trim();
     fetchFromDWeb(cidOrName);
 });
 

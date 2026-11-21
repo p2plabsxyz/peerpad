@@ -3,6 +3,29 @@
 :root {
     --gap: 5px;
     --half-gap: calc(var(--gap) / 2);
+    --panel-bg: var(--peersky-nav-background, var(--browser-theme-background));
+    --panel-border: color-mix(in srgb, var(--browser-theme-text-color) 22%, var(--browser-theme-background));
+    --input-bg: var(--peersky-background-url-input, var(--browser-theme-background));
+    --muted-text: color-mix(in srgb, var(--browser-theme-text-color) 58%, var(--browser-theme-background));
+    --link-accent: var(--browser-theme-primary-highlight);
+    --btn-on-primary: var(--browser-theme-background);
+    --dialog-bg: var(--panel-bg);
+    --dialog-elevated-bg: var(--input-bg);
+    /* Bootstrap Icons (MIT), drawn in the text colour through a mask. */
+    --icon-robot: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M6 12.5a.5.5 0 0 1 .5-.5h3a.5.5 0 0 1 0 1h-3a.5.5 0 0 1-.5-.5M3 8.062C3 6.76 4.235 5.765 5.53 5.886a26.6 26.6 0 0 0 4.94 0C11.765 5.765 13 6.76 13 8.062v1.157a.93.93 0 0 1-.765.935c-.845.147-2.34.346-4.235.346s-3.39-.2-4.235-.346A.93.93 0 0 1 3 9.219zm4.542-.827a.25.25 0 0 0-.217.068l-.92.9a25 25 0 0 1-1.871-.183.25.25 0 0 0-.068.495c.55.076 1.232.149 2.02.193a.25.25 0 0 0 .189-.071l.754-.736.847 1.71a.25.25 0 0 0 .404.062l.932-.97a25 25 0 0 0 1.922-.188.25.25 0 0 0-.068-.495c-.538.074-1.207.145-1.98.189a.25.25 0 0 0-.166.076l-.754.785-.842-1.7a.25.25 0 0 0-.182-.135'/%3E%3Cpath d='M8.5 1.866a1 1 0 1 0-1 0V3h-2A4.5 4.5 0 0 0 1 7.5V8a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1v1a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-1a1 1 0 0 0 1-1V9a1 1 0 0 0-1-1v-.5A4.5 4.5 0 0 0 10.5 3h-2zM14 7.5V13a1 1 0 0 1-1 1H3a1 1 0 0 1-1-1V7.5A3.5 3.5 0 0 1 5.5 4h5A3.5 3.5 0 0 1 14 7.5'/%3E%3C/svg%3E");
+    --icon-gear: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 4.754a3.246 3.246 0 1 0 0 6.492 3.246 3.246 0 0 0 0-6.492M5.754 8a2.246 2.246 0 1 1 4.492 0 2.246 2.246 0 0 1-4.492 0'/%3E%3Cpath d='M9.796 1.343c-.527-1.79-3.065-1.79-3.592 0l-.094.319a.873.873 0 0 1-1.255.52l-.292-.16c-1.64-.892-3.433.902-2.54 2.541l.159.292a.873.873 0 0 1-.52 1.255l-.319.094c-1.79.527-1.79 3.065 0 3.592l.319.094a.873.873 0 0 1 .52 1.255l-.16.292c-.892 1.64.901 3.434 2.541 2.54l.292-.159a.873.873 0 0 1 1.255.52l.094.319c.527 1.79 3.065 1.79 3.592 0l.094-.319a.873.873 0 0 1 1.255-.52l.292.16c1.64.893 3.434-.902 2.54-2.541l-.159-.292a.873.873 0 0 1 .52-1.255l.319-.094c1.79-.527 1.79-3.065 0-3.592l-.319-.094a.873.873 0 0 1-.52-1.255l.16-.292c.893-1.64-.902-3.433-2.541-2.54l-.292.159a.873.873 0 0 1-1.255-.52zm-2.633.283c.246-.835 1.428-.835 1.674 0l.094.319a1.873 1.873 0 0 0 2.693 1.115l.291-.16c.764-.415 1.6.42 1.184 1.185l-.159.292a1.873 1.873 0 0 0 1.116 2.692l.318.094c.835.246.835 1.428 0 1.674l-.319.094a1.873 1.873 0 0 0-1.115 2.693l.16.291c.415.764-.42 1.6-1.185 1.184l-.291-.159a1.873 1.873 0 0 0-2.693 1.116l-.094.318c-.246.835-1.428.835-1.674 0l-.094-.319a1.873 1.873 0 0 0-2.692-1.115l-.292.16c-.764.415-1.6-.42-1.184-1.185l.159-.291A1.873 1.873 0 0 0 1.945 8.93l-.319-.094c-.835-.246-.835-1.428 0-1.674l.319-.094A1.873 1.873 0 0 0 3.06 4.377l-.16-.292c-.415-.764.42-1.6 1.185-1.184l.292.159a1.873 1.873 0 0 0 2.692-1.115z'/%3E%3C/svg%3E");
+    --icon-chevron: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath fill-rule='evenodd' d='M1.646 4.646a.5.5 0 0 1 .708 0L8 10.293l5.646-5.647a.5.5 0 0 1 .708.708l-6 6a.5.5 0 0 1-.708 0l-6-6a.5.5 0 0 1 0-.708'/%3E%3C/svg%3E");
+    --icon-close: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M2.146 2.854a.5.5 0 1 1 .708-.708L8 7.293l5.146-5.147a.5.5 0 0 1 .708.708L8.707 8l5.147 5.146a.5.5 0 0 1-.708.708L8 8.707l-5.146 5.147a.5.5 0 0 1-.708-.708L7.293 8z'/%3E%3C/svg%3E");
+    --icon-trash: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M5.5 5.5A.5.5 0 0 1 6 6v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m2.5 0a.5.5 0 0 1 .5.5v6a.5.5 0 0 1-1 0V6a.5.5 0 0 1 .5-.5m3 .5a.5.5 0 0 0-1 0v6a.5.5 0 0 0 1 0z'/%3E%3Cpath d='M14.5 3a1 1 0 0 1-1 1H13v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V4h-.5a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1H6a1 1 0 0 1 1-1h2a1 1 0 0 1 1 1h3.5a1 1 0 0 1 1 1zM4.118 4 4 4.059V13a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V4.059L11.882 4zM2.5 3h11V2h-11z'/%3E%3C/svg%3E");
+}
+
+/* The transparent theme has no background to mix with. */
+html[data-theme="transparent"] {
+    --panel-border: #52525b;
+    --muted-text: #a1a1aa;
+    --btn-on-primary: #18181b;
+    --dialog-bg: #27272a;
+    --dialog-elevated-bg: #18181b;
 }
 
 body, * {
@@ -12,6 +35,12 @@ body, * {
     background: var(--browser-theme-background);
     color: var(--browser-theme-text-color);
     box-sizing: border-box;
+}
+
+/* Inside the bar, the AI panel and the dialogs, only what says so has a
+   background of its own. */
+:where(#dweb-bottom, .ai-dialog) * {
+    background: transparent;
 }
 
 /* The browser theme sets overflow: hidden on html and body, for the browser's
@@ -32,11 +61,14 @@ main > * {
     flex: none;
 }
 
+/* The editors take what the bar under them leaves, down to 60vh with the AI
+   panel open; below that the page scrolls. */
 .grid-container {
     display: grid;
     grid-template-columns: 1fr 1fr; /* Two columns */
     grid-template-rows: 1fr 1fr; /* Two rows */
-    height: 95vh;
+    flex: 1 1 0;
+    min-height: 60vh;
     padding: var(--half-gap);
     row-gap: var(--gap);
     column-gap: var(--gap);
@@ -190,29 +222,6 @@ div textarea:focus {
     color: var(--browser-theme-text-color);
 }
 
-#dweb-container,
-#uploadListBox {
-    display: flex;
-    flex-direction: row;
-    justify-content: space-between;
-    align-items: center;
-    padding: 0 var(--half-gap);
-}
-
-#dweb-container > * {
-    width: 100%;
-    display:flex;
-    flex-direction:row;
-    align-items: flex-end;
-    gap: var(--half-gap);
-    padding: var(--half-gap);
-}
-
-#uploadListBox {
-    flex-direction: column;
-    align-items: flex-start;
-}
-
 li {
     display: flex;
     align-items: flex-end;
@@ -257,41 +266,6 @@ li {
     z-index: 999; 
 }
 
-#uploadButton {
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-#clearDraftButton {
-    white-space: nowrap;
-    cursor: pointer;
-}
-
-#uploadButton:hover {
-    opacity: 0.8;   
-}
-
-#clearDraftButton:hover {
-    opacity: 0.8;   
-}
-
-#fetchContainer {
-    justify-content: flex-end;
-    align-items: center;
-}
-
-#fetchCidInput {
-    margin-right: 2px;
-}
-
-#fetchButton{
-    cursor: pointer;
-}
-
-#fetchButton:hover {
-    opacity: 0.8;   
-}
-
 span {
     pointer-events: cursor;
     color: var(--browser-theme-text-color);
@@ -301,131 +275,728 @@ span:hover {
     color: var(--browser-theme-primary-highlight);
 }
 
-/* AI Generation Section */
-#ai-toggle-container {
+/* The bar under the editors: publishing on the left, Create with AI in the
+   middle, fetching on the right. It keeps to the bottom of the window, so
+   Publish and the AI panel are there without scrolling. */
+#dweb-bottom {
+    position: sticky;
+    bottom: calc(-1 * var(--gap));
+    z-index: 20;
     display: flex;
-    justify-content: center;
-    padding: var(--half-gap);
+    flex-direction: column;
+    gap: 8px;
+    margin: var(--gap) calc(-1 * var(--gap)) calc(-1 * var(--gap));
+    padding: 10px 12px;
+    border-top: 1px solid var(--panel-border);
 }
 
+#dweb-container {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 12px;
+}
+
+#dweb-container > * {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+/* The two sides share what the middle leaves, so Create with AI sits in the
+   middle, and each wraps onto a line of its own before it squeezes. */
+.publish-controls,
+#fetchContainer {
+    flex: 1 1 0;
+    min-width: max-content;
+}
+
+#fetchContainer {
+    justify-content: flex-end;
+}
+
+#ai-toggle-container {
+    flex: none;
+}
+
+/* One look for every control in the bar and the AI panel. */
+#dweb-bottom select,
+#dweb-bottom input[type="text"],
+.bar-button,
 #toggleAiButton {
-    white-space: nowrap;
-    padding: var(--half-gap);
+    height: 32px;
+    margin: 0;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.88rem;
+    line-height: 1;
+}
+
+#dweb-bottom select,
+#dweb-bottom input[type="text"] {
+    padding: 0 10px;
+    background: var(--input-bg);
+    color: var(--browser-theme-text-color);
+}
+
+#dweb-bottom input[type="text"]::placeholder {
+    color: var(--muted-text);
+}
+
+/* The select draws its own arrow, with room for it on the right. */
+.publish-controls > label {
+    display: inline-flex;
+    position: relative;
+}
+
+.publish-controls > label::after {
+    content: "";
+    position: absolute;
+    top: 50%;
+    right: 11px;
+    width: 10px;
+    height: 10px;
+    margin-top: -5px;
+    background: var(--muted-text);
+    -webkit-mask: var(--icon-chevron) center / contain no-repeat;
+    mask: var(--icon-chevron) center / contain no-repeat;
+    pointer-events: none;
+}
+
+#dweb-bottom select {
+    -webkit-appearance: none;
+    appearance: none;
+    padding-right: 30px;
     cursor: pointer;
 }
 
+#titleInput {
+    width: 11rem;
+    min-width: 0;
+}
+
+#fetchCidInput {
+    flex: 1 1 auto;
+    width: 15rem;
+    max-width: 26rem;
+    min-width: 0;
+}
+
+.bar-button {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+    padding: 0 12px;
+    background: transparent;
+    color: var(--browser-theme-text-color);
+    font-weight: 600;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+.bar-button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--browser-theme-text-color) 8%, transparent);
+}
+
+.bar-button.primary {
+    background: var(--link-accent);
+    border-color: var(--link-accent);
+    color: var(--btn-on-primary);
+}
+
+.bar-button.primary:hover:not(:disabled) {
+    background: var(--link-accent);
+    filter: brightness(1.1);
+}
+
+.bar-button.quiet {
+    border-color: transparent;
+    color: var(--muted-text);
+}
+
+.bar-button.quiet:hover:not(:disabled) {
+    color: var(--browser-theme-text-color);
+}
+
+.bar-button.stop {
+    background: color-mix(in srgb, #d14d68 14%, var(--browser-theme-background));
+    border-color: color-mix(in srgb, #d14d68 45%, var(--browser-theme-background));
+}
+
+.bar-button:disabled {
+    cursor: default;
+    opacity: 0.55;
+}
+
+#dweb-bottom :is(button, select):focus-visible,
+#dweb-bottom input[type="text"]:focus,
+.ai-prompt:has(#aiPromptBox:focus) {
+    outline: 2px solid var(--link-accent);
+    outline-offset: 1px;
+}
+
+#toggleAiButton {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    padding: 0 16px 0 13px;
+    border-color: color-mix(in srgb, var(--link-accent) 55%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--link-accent) 12%, transparent);
+    color: color-mix(in srgb, var(--link-accent) 70%, var(--browser-theme-text-color));
+    font-weight: 700;
+    white-space: nowrap;
+    cursor: pointer;
+}
+
+#toggleAiButton * {
+    color: inherit;
+}
+
 #toggleAiButton:hover {
-    opacity: 0.8;
+    background: color-mix(in srgb, var(--link-accent) 22%, transparent);
+}
+
+/* Open while its panel is. */
+#toggleAiButton[aria-expanded="true"] {
+    background: var(--link-accent);
+    border-color: var(--link-accent);
+    color: var(--btn-on-primary);
+}
+
+#toggleAiButton .ai-toggle-icon {
+    flex: none;
+    width: 16px;
+    height: 16px;
+    background: currentColor;
+    -webkit-mask: var(--icon-robot) center / contain no-repeat;
+    mask: var(--icon-robot) center / contain no-repeat;
+}
+
+/* Still writing, with the panel closed. */
+#toggleAiButton.busy .ai-toggle-icon {
+    animation: ai-pulse 1.2s ease-in-out infinite;
+}
+
+@keyframes ai-pulse {
+    50% {
+        opacity: 0.3;
+    }
+}
+
+#uploadListBox {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 4px;
+    list-style: none;
+    max-height: 22vh;
+    overflow: auto;
+    font-size: 0.88rem;
+}
+
+#uploadListBox:empty {
+    display: none;
+}
+
+#uploadListBox li {
+    align-items: center;
+    gap: 6px;
+}
+
+#uploadListBox a {
+    color: var(--link-accent);
+}
+
+#uploadListBox span {
+    cursor: pointer;
 }
 
 #ai-container {
     display: flex;
     flex-direction: column;
-    gap: var(--half-gap);
-    padding: var(--gap);
-    border: 1px solid var(--browser-theme-primary-highlight);
-    border-radius: 8px;
-    margin: var(--half-gap);
-    background: var(--browser-theme-background);
+    gap: 8px;
+    max-height: 50vh;
+    overflow: auto;
+    padding: 12px;
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
+    background: var(--panel-bg);
 }
 
 #ai-container.hidden {
     display: none;
 }
 
-#aiPromptBox {
-    width: 100%;
-    padding: var(--gap);
-    background: rgba(255, 255, 255, 0.05);
-    color: var(--browser-theme-text-color);
-    border: 1px solid var(--browser-theme-primary-highlight);
-    border-radius: 8px;
-    font-size: 1rem;
-    resize: vertical;
-    font-family: var(--browser-theme-font-family);
+/* Its scroll boxes scroll without a bar: the panel, the prompt, the plan,
+   the model list and the dialogs. */
+#ai-container,
+#ai-container *,
+.ai-dialog,
+.ai-dialog * {
+    scrollbar-width: none;
 }
 
-#aiPromptBox:focus {
-    outline: 2px solid var(--browser-theme-primary-highlight);
+#ai-container::-webkit-scrollbar,
+#ai-container *::-webkit-scrollbar,
+.ai-dialog::-webkit-scrollbar,
+.ai-dialog *::-webkit-scrollbar {
+    display: none;
+}
+
+/* Something newer in AI memory about the page: said quietly, and left to
+   the person. */
+.ai-suggest {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px 10px;
+    padding: 7px 8px 7px 12px;
+    border: 1px dashed color-mix(in srgb, var(--link-accent) 45%, var(--panel-border));
+    border-radius: 8px;
+    font-size: 0.86rem;
+    line-height: 1.4;
+}
+
+.ai-suggest.hidden {
+    display: none;
+}
+
+#ai-suggest-text {
+    flex: 1 1 16rem;
+    min-width: 0;
+    color: var(--muted-text);
+}
+
+.ai-suggest-actions {
+    display: flex;
+    gap: 6px;
+}
+
+.ai-history-actions {
+    margin-top: 4px;
+    font-size: 0.8rem;
+}
+
+.ai-head {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: baseline;
+    gap: 2px 10px;
+}
+
+.ai-head h2 {
+    font-size: 0.95rem;
+    font-weight: 700;
+}
+
+#ai-hint {
+    color: var(--muted-text);
+    font-size: 0.85rem;
+}
+
+/* To Settings > AI / LLMs, from the panel's corner. */
+.ai-settings {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    align-self: center;
+    width: 28px;
+    height: 28px;
+    margin: -4px -4px -4px auto;
+    border-radius: 6px;
+    color: var(--muted-text);
+}
+
+.ai-settings::before {
+    content: "";
+    width: 15px;
+    height: 15px;
+    background: currentColor;
+    -webkit-mask: var(--icon-gear) center / contain no-repeat;
+    mask: var(--icon-gear) center / contain no-repeat;
+}
+
+.ai-settings:hover {
+    background: color-mix(in srgb, var(--browser-theme-text-color) 8%, transparent);
+    color: var(--browser-theme-text-color);
+}
+
+.ai-settings:focus-visible {
+    outline: 2px solid var(--link-accent);
+    outline-offset: 2px;
+}
+
+/* The prompt, with the model it goes to under it, in one box. The box is
+   what grows taller, so its grip sits in the box's bottom right corner, not
+   at the prompt's, halfway down its side. */
+.ai-prompt {
+    display: flex;
+    flex: none;
+    flex-direction: column;
+    min-height: 5.5rem;
+    overflow: hidden;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    background: var(--input-bg);
+    resize: vertical;
+}
+
+#aiPromptBox {
+    flex: 1 1 auto;
+    width: 100%;
+    min-height: 3rem;
+    padding: 8px 10px;
+    border: none;
+    border-radius: 8px 8px 0 0;
+    outline: none;
+    background: transparent;
+    color: var(--browser-theme-text-color);
+    font-family: inherit;
+    font-size: 0.95rem;
+    line-height: 1.45;
+    resize: none;
+}
+
+.ai-prompt-bar {
+    display: flex;
+    align-items: center;
+    min-width: 0;
+    padding: 0 8px 7px;
+}
+
+.ai-prompt-bar:not(:has(.model-pill:not([hidden]))) {
+    display: none;
+}
+
+.ai-model {
+    display: flex;
+    min-width: 0;
+}
+
+#ai-buttons .hidden {
+    display: none;
+}
+
+/* The name and the plan as they come. */
+#ai-live {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+}
+
+#ai-live.hidden {
+    display: none;
+}
+
+/* The line that names the step, and closes or opens what it wrote. */
+#ai-live-toggle {
+    display: inline-flex;
+    align-items: center;
+    align-self: flex-start;
+    gap: 6px;
+    max-width: 100%;
+    padding: 2px 0;
+    border: none;
+    cursor: pointer;
+}
+
+#ai-live-toggle:focus-visible {
+    outline: 2px solid var(--link-accent);
+    outline-offset: 2px;
+    border-radius: 4px;
+}
+
+.ai-live-arrow {
+    flex: none;
+    width: 9px;
+    height: 9px;
+    background: var(--muted-text);
+    -webkit-mask: var(--icon-chevron) center / contain no-repeat;
+    mask: var(--icon-chevron) center / contain no-repeat;
+    transform: rotate(-90deg);
+    transition: transform 0.15s;
+}
+
+#ai-live-toggle[aria-expanded="true"] .ai-live-arrow {
+    transform: none;
+}
+
+#ai-live-label {
+    overflow: hidden;
+    color: var(--muted-text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-overflow: ellipsis;
+    text-transform: uppercase;
+    white-space: nowrap;
+}
+
+#ai-live.closed #ai-live-text {
+    display: none;
+}
+
+#ai-live-text {
+    max-height: 9rem;
+    overflow: auto;
+    padding: 10px 12px;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    background: var(--input-bg);
+    font-size: 0.9rem;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+#aiPromptBox::placeholder {
+    color: var(--muted-text);
 }
 
 #ai-buttons {
     display: flex;
-    justify-content: flex-start;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
 }
 
-#ai-buttons button {
-    white-space: nowrap;
-    padding: var(--half-gap);
+#ai-status {
+    flex: 1 1 14rem;
+    min-width: 0;
+    margin: 0 6px;
+    color: var(--muted-text);
+    font-size: 0.85rem;
+    line-height: 1.4;
+}
+
+#ai-status[data-state="busy"]::before {
+    content: "";
+    display: inline-block;
+    width: 9px;
+    height: 9px;
+    margin-right: 8px;
+    vertical-align: -1px;
+    border: 2px solid color-mix(in srgb, var(--link-accent) 30%, transparent);
+    border-top-color: var(--link-accent);
+    border-radius: 50%;
+    animation: spin 0.9s linear infinite;
+}
+
+#ai-status[data-state="done"] {
+    color: var(--browser-theme-text-color);
+}
+
+#ai-status[data-state="error"] {
+    color: color-mix(in srgb, #d14d68 75%, var(--browser-theme-text-color));
+}
+
+#ai-status a,
+.ai-text-button {
+    padding: 0;
+    border: none;
+    background: none;
+    color: var(--link-accent);
+    font: inherit;
+    font-weight: 600;
+    text-decoration: underline;
+    text-underline-offset: 2px;
     cursor: pointer;
 }
 
-#ai-buttons button:hover {
-    opacity: 0.8;
+/* The AI logs and history, alike. */
+.ai-dialog {
+    width: 560px;
+    max-width: calc(100vw - 2rem);
+    max-height: min(80vh, 680px);
+    margin: auto;
+    padding: 0 1.25rem 1.25rem;
+    overflow-y: auto;
+    border: 1px solid var(--panel-border);
+    border-radius: 14px;
+    background: var(--dialog-bg);
+    color: var(--browser-theme-text-color);
 }
 
-/* AI Logs Dialog */
-#aiLogDialog {
-    white-space: nowrap;
+.ai-dialog::backdrop {
+    background: rgba(0, 0, 0, 0.45);
 }
 
-#aiLogDialog::backdrop {
-    background: rgba(0, 0, 0, 0.7);
+.ai-dialog-head {
+    position: sticky;
+    top: 0;
+    z-index: 1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    padding: 1rem 0 0.75rem;
+    background: var(--dialog-bg);
 }
 
-#aiLogs {
-    margin-bottom: var(--gap);
+.ai-dialog-head h2 {
+    font-size: 1.05rem;
+    font-weight: 700;
+}
+
+.ai-dialog-close {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    color: var(--muted-text);
+    cursor: pointer;
+}
+
+.ai-dialog-close::before {
+    content: "";
+    width: 12px;
+    height: 12px;
+    background: currentColor;
+    -webkit-mask: var(--icon-close) center / contain no-repeat;
+    mask: var(--icon-close) center / contain no-repeat;
+}
+
+.ai-dialog-close:hover {
+    background: color-mix(in srgb, var(--browser-theme-text-color) 8%, transparent);
+    color: var(--browser-theme-text-color);
+}
+
+.ai-dialog-close:focus-visible,
+.ai-history-item:focus-visible {
+    outline: 2px solid var(--link-accent);
+    outline-offset: 2px;
+}
+
+.ai-dialog-empty {
+    color: var(--muted-text);
+    font-size: 0.9rem;
+    line-height: 1.45;
+}
+
+.ai-dialog-empty a {
+    color: var(--link-accent);
+}
+
+#aiLogs:empty::before {
+    content: "No logs yet.";
+    color: var(--muted-text);
+    font-size: 0.9rem;
 }
 
 #aiLogs dt {
-    font-weight: bold;
-    color: var(--browser-theme-primary-highlight);
-    margin-top: var(--gap);
+    margin-top: 0.85rem;
+    color: var(--muted-text);
+    font-size: 0.72rem;
+    font-weight: 700;
+    letter-spacing: 0.04em;
+    text-transform: uppercase;
+}
+
+#aiLogs dt:first-child {
+    margin-top: 0;
 }
 
 #aiLogs dd {
+    max-height: 16rem;
+    margin-top: 4px;
+    overflow: auto;
+    padding: 8px 10px;
+    border: 1px solid var(--panel-border);
+    border-radius: 8px;
+    background: var(--dialog-elevated-bg);
+    font-size: 0.86rem;
+    line-height: 1.45;
     white-space: pre-wrap;
-    margin-left: var(--gap);
-    margin-bottom: var(--half-gap);
-    padding: var(--half-gap);
-    background: rgba(255, 255, 255, 0.05);
-    border-radius: 4px;
+    overflow-wrap: anywhere;
 }
 
-#closeAiLog {
-    position: sticky;
-    bottom: 0;
-    width: 100%;
-    white-space: nowrap;
+.ai-history-list {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+}
+
+.ai-history-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 10px 8px 10px 12px;
+    border: 1px solid var(--panel-border);
+    border-radius: 10px;
     cursor: pointer;
-    font-size: 1rem;
 }
 
-#closeAiLog:hover {
-    opacity: 0.8;
+.ai-history-item:hover {
+    background: color-mix(in srgb, var(--browser-theme-text-color) 6%, transparent);
+}
+
+.ai-history-text {
+    flex: 1;
+    min-width: 0;
+}
+
+.ai-history-prompt {
+    overflow: hidden;
+    font-size: 0.9rem;
+    font-weight: 600;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.ai-history-time {
+    margin-top: 3px;
+    color: var(--muted-text);
+    font-size: 0.78rem;
+}
+
+.ai-history-item .history-del-btn::before {
+    width: 14px;
+    height: 14px;
+    -webkit-mask-image: var(--icon-trash);
+    mask-image: var(--icon-trash);
+}
+
+.ai-history-item .history-del-btn:hover {
+    background: color-mix(in srgb, #d14d68 16%, transparent);
+    color: color-mix(in srgb, #d14d68 80%, var(--browser-theme-text-color));
 }
 
 /* Media query for mobile devices */
 @media screen and (max-width: 768px) {
-    #dweb-container,
-    #dweb-container > *  {
-       flex-direction: column;
-       align-items: flex-start;
-    }
     .grid-container {
         grid-template-columns: 1fr; /* One column */
         grid-template-rows: repeat(4, 1fr); /* Four rows */
+        min-height: 95vh;
     }
 
     .grid-container > .CodeMirror {
         font-size: 0.9rem;
     }
-    
-    #aiLogDialog {
-        min-width: 90vw;
+}
+
+/* A narrow window, a split view among them: each side of the bar takes a
+   line and its field the room left on it. */
+@media (max-width: 640px) {
+    .publish-controls,
+    #fetchContainer {
+        flex-basis: 100%;
+        flex-wrap: wrap;
+        min-width: 0;
     }
-    
-    #ai-buttons {
-        flex-direction: column;
+
+    #titleInput,
+    #fetchCidInput {
+        flex: 1 1 8rem;
+        width: auto;
+        max-width: none;
     }
 }

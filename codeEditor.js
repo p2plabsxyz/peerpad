@@ -280,6 +280,26 @@ function getPreviewCSS() {
     `;
 }
 
+// A page as the preview draws it, using the theme's colours. History draws
+// its pages with it too, in a frame sandboxed the same way.
+export function previewDocument({ html = '', css = '', js = '' } = {}) {
+    return `
+    <!DOCTYPE html>
+    <html lang="en">
+    <head>
+        <meta charset="utf-8">
+        <script>${STORAGE_SHIM}</script>
+        <style>${getPreviewCSS()}</style>
+        <style>${css}</style>
+    </head>
+    <body>
+        ${html}
+        <script>${js}</script>
+    </body>
+    </html>
+    `;
+}
+
 // Function for live rendering
 export function update() {
     let htmlCode = $('#htmlCode').value;
@@ -288,23 +308,8 @@ export function update() {
     console.log('CSS Code:', cssCode);
     let javascriptCode = $('#javascriptCode').value;
     console.log('JavaScript Code:', javascriptCode);
-    // Assemble all elements for the iframe preview, using dynamic theme CSS
-    let iframeContent = `
-    <!DOCTYPE html>
-    <html lang="en">
-    <head>
-        <meta charset="utf-8">
-        <script>${STORAGE_SHIM}</script>
-        <style>${getPreviewCSS()}</style>
-        <style>${cssCode}</style>
-    </head>
-    <body>
-        ${htmlCode}
-        <script>${javascriptCode}</script>
-    </body>
-    </html>
-    `;
-    
+    const iframeContent = previewDocument({ html: htmlCode, css: cssCode, js: javascriptCode });
+
     keepFocus();
     // srcdoc rather than document.write. write() reuses the preview's existing
     // window, so a top-level const, let or class from the previous keystroke is

@@ -10,6 +10,7 @@ import { readFile } from "node:fs/promises";
 const css = await readFile(new URL("../styles.css", import.meta.url), "utf8");
 const html = await readFile(new URL("../index.html", import.meta.url), "utf8");
 const generator = await readFile(new URL("../ai-generator.js", import.meta.url), "utf8");
+const editor = await readFile(new URL("../codeEditor.js", import.meta.url), "utf8");
 
 // One rule's declarations, by its selector.
 function rule(selector) {
@@ -102,5 +103,47 @@ describe("a model that repeats itself", () => {
     assert.match(generator, /loop = findLoop\(stripThink\(content\), \{ code: !!step\.pane \}\);\n\s+if \(loop\) \{\n\s+controller\.abort\(\);/);
     assert.match(generator, /jobs\.end\(jobId, 'loop'\);/);
     assert.match(generator, /setStatus\(LOOP_STOPPED, 'error'\);\n\s+statusButton\(at > 0 \? `Retry step \$\{at \+ 1\}` : 'Retry', retryStep\);/);
+  });
+});
+
+// An old prompt opened from History while a run went came to nothing, and
+// with no run it went over the three panes at once, with no Undo.
+describe("History during a run", () => {
+  const history = generator.slice(generator.indexOf("// ---- History ----"), generator.indexOf("// Memory helpers"));
+  const use = history.slice(history.indexOf("function useFromHistory"), history.indexOf("function retryFromHistory"));
+
+  it("opens an item as a view, and only Use this puts it into the panes", () => {
+    assert.ok(history.length > 0 && use.length > 0);
+    assert.doesNotMatch(history.replace(use, ""), /CodeArea\.value\s*=/);
+    assert.match(history, /\(\) => showMemoryView\(entry\)/);
+    assert.match(history, /\(\) => showStoppedView\(stoppedJob\)/);
+  });
+
+  it("puts nothing in while a run goes, as one change Undo takes back", () => {
+    assert.match(use, /if \(!page \|\| useBlocked\(\{ text: page\.html \+ page\.css \+ page\.js, running: !!job \}\)\) return refreshView\(\);\n\s+const before = panes\(\);/);
+    assert.match(use, /offerUndo\(before\);/);
+    assert.match(history, /use\.disabled = !!blocked;/);
+  });
+
+  it("draws the page in a frame sandboxed as the preview is", () => {
+    const sandboxes = [...history.matchAll(/setAttribute\('sandbox', '([^']*)'\)/g)].map((m) => m[1]);
+    assert.deepEqual(sandboxes, ["allow-scripts"]);
+    assert.match(history, /const frame = historyElement\('iframe', 'ai-history-frame'\);\n\s+frame\.setAttribute\('sandbox', 'allow-scripts'\);/);
+    assert.match(history, /frame\.srcdoc = previewDocument\(page\);/);
+    // The same page builder the preview uses, its storage shim and all.
+    assert.match(editor, /export function previewDocument\(\{ html = '', css = '', js = '' \} = \{\}\)/);
+    assert.match(editor, /const iframeContent = previewDocument\(\{ html: htmlCode, css: cssCode, js: javascriptCode \}\);/);
+  });
+
+  it("lists the run going first, says what it does, and lists it as any other once it is kept", () => {
+    assert.match(history, /running: job \? \{ prompt: combinePrompts\(job\.prompts\), status: job\.status \} : null,/);
+    assert.match(history, /badge: 'In progress'/);
+    assert.match(generator, /current\.status = `[^`]+`;\n\s+setStatus\(current\.status, 'busy'\);\n\s+historyStatus\(current\);/);
+    assert.match(generator, /if \(busy\) historyChanged\(\);/);
+    assert.match(generator, /\/\/ Saved to AI memory by now: History lists it as any other\.\n\s+historyChanged\(\);\n\s+\/\/ What was sent while it wrote runs now/);
+  });
+
+  it("goes back to the panes and the run as they are", () => {
+    assert.match(history, /function backToCurrent\(\) \{\n\s+if \(historyDialog\?\.open\) historyDialog\.close\(\);\n\s+setPanelOpen\(true\);\n\}/);
   });
 });

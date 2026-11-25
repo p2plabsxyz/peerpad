@@ -1,5 +1,5 @@
 import { $ } from './common.js';
-import { update, livePane } from './codeEditor.js';
+import { update, livePane, previewDocument } from './codeEditor.js';
 import { scheduleDraftSave, holdDraft, releaseDraft } from './dweb.js';
 import { SYSTEM_PROMPT, STEPS, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
 import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
@@ -7,6 +7,7 @@ import { createModelMenu, routeText, memoryInUse } from './model-menu.js';
 import { createJobStore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
 import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
 import { CONTEXT_ENTRIES, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
+import { historyRows, promptLine, resultOf, useBlocked } from './ai-history.js';
 
 const APP_ID = 'peerpad';
 const PROMPT_STORAGE = 'editor-ai-prompt';
@@ -80,11 +81,13 @@ function setPanelOpen(open) {
 
 toggleAiButton.addEventListener('click', () => setPanelOpen(aiContainer.classList.contains('hidden')));
 // AI turned off in PeerSky's Settings: Local AI is hidden (styles.css),
-// and what was open of it closes. PeerSky stops a run that was going.
+// and what was open of it closes, History too. PeerSky stops a run that
+// was going.
 document.addEventListener('peersky-ai-change', () => {
     if (document.documentElement.dataset.peerskyAi !== 'off') return;
     setPanelOpen(false);
     if (aiLogDialog.open) aiLogDialog.close();
+    if (historyDialog?.open) historyDialog.close();
 });
 showAiLogButton.addEventListener('click', () => aiLogDialog.showModal());
 closeAiLogButton.addEventListener('click', () => aiLogDialog.close());
@@ -120,177 +123,359 @@ async function memoryEnabled() {
     try { return !!(await window.llmMemory.isEnabled()); } catch { return false; }
 }
 
-// History button (appended beside Generate / Logs)
-const aiButtonsEl = $('#ai-buttons');
-if (aiButtonsEl) {
-    const historyBtn = document.createElement('button');
-    historyBtn.type = 'button';
-    historyBtn.className = 'bar-button quiet';
-    historyBtn.textContent = 'History';
-    aiButtonsEl.appendChild(historyBtn);
+// ---- History ----
 
-    let historyDialog = null;
+// The run going now is on top, marked In progress, and opens the panel as
+// it is. Any other item opens as a view in the dialog, never into the
+// panes: Use this puts it in, as one change Undo takes back, and never
+// while a run goes. Back to current leaves the panes and the run as they
+// are.
+const historyButton = document.createElement('button');
+historyButton.type = 'button';
+historyButton.className = 'bar-button quiet';
+historyButton.textContent = 'History';
+$('#ai-buttons')?.appendChild(historyButton);
 
-    function ensureHistoryDialog() {
-        if (historyDialog) return historyDialog;
-        historyDialog = document.createElement('dialog');
-        historyDialog.className = 'ai-dialog ai-history-dialog';
-        historyDialog.setAttribute('aria-labelledby', 'ppHistoryTitle');
+let historyDialog = null;
+let historyList = null;
+let historyView = null;
+// The item open in the view: { page, retry } or null for the list.
+let viewing = null;
+// Each draw of the list or a view, so an older one still loading never
+// draws over a newer one.
+let historyDraw = 0;
+// The In progress card's line that says what the run is doing.
+let runningMeta = null;
 
-        const header = document.createElement('div');
-        header.className = 'ai-dialog-head';
-        const title = document.createElement('h2');
-        title.id = 'ppHistoryTitle';
-        title.textContent = 'AI history';
-        const closeBtn = closeButton('Close');
-        closeBtn.addEventListener('click', () => historyDialog.close());
-        header.append(title, closeBtn);
+function ensureHistoryDialog() {
+    if (historyDialog) return historyDialog;
+    historyDialog = document.createElement('dialog');
+    historyDialog.className = 'ai-dialog ai-history-dialog';
+    historyDialog.setAttribute('aria-labelledby', 'ppHistoryTitle');
 
-        const listEl = document.createElement('div');
-        listEl.id = 'ppHistoryList';
-        listEl.className = 'ai-history-list';
+    const header = document.createElement('div');
+    header.className = 'ai-dialog-head';
+    const title = document.createElement('h2');
+    title.id = 'ppHistoryTitle';
+    title.textContent = 'AI history';
+    const closeBtn = closeButton('Close');
+    closeBtn.addEventListener('click', () => historyDialog.close());
+    header.append(title, closeBtn);
 
-        historyDialog.append(header, listEl);
-        closeOnBackdrop(historyDialog);
-        document.body.appendChild(historyDialog);
-        return historyDialog;
+    historyList = document.createElement('div');
+    historyList.id = 'ppHistoryList';
+    historyList.className = 'ai-history-list';
+
+    historyView = document.createElement('div');
+    historyView.id = 'ppHistoryView';
+    historyView.className = 'ai-history-view';
+    historyView.hidden = true;
+    // The page runs in a frame with an origin of its own, as the preview
+    // does (index.html), so it never reaches PeerPad's page.
+    const frame = historyElement('iframe', 'ai-history-frame');
+    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('referrerpolicy', 'no-referrer');
+    frame.title = 'The page from History';
+    historyView.append(
+        historyElement('button', 'ai-text-button ai-history-back', 'All history'),
+        historyElement('p', 'ai-history-when'),
+        historyElement('h3', '', 'Prompt'),
+        historyElement('p', 'ai-history-view-prompt'),
+        historyElement('h3', 'ai-history-text-label'),
+        frame,
+        historyElement('div', 'ai-history-view-text'),
+        historyElement('p', 'ai-history-hint')
+    );
+    historyView.querySelector('.ai-history-view-text').tabIndex = 0;
+    const viewActions = historyElement('div', 'ai-history-view-actions');
+    viewActions.append(
+        historyElement('button', 'bar-button primary ai-history-use', 'Use this'),
+        historyElement('button', 'bar-button quiet ai-history-current', 'Back to current')
+    );
+    historyView.append(viewActions);
+    historyView.querySelector('.ai-history-back').addEventListener('click', () => renderHistory());
+    historyView.querySelector('.ai-history-current').addEventListener('click', backToCurrent);
+    historyView.querySelector('.ai-history-use').addEventListener('click', () => {
+        if (!viewing) return;
+        if (viewing.retry) retryFromHistory(viewing.retry);
+        else useFromHistory(viewing.page);
+    });
+
+    historyDialog.append(header, historyList, historyView);
+    closeOnBackdrop(historyDialog);
+    // Closed any way, it opens on the list next time, and the page in the
+    // frame stops. The event comes a moment later: not when it was opened
+    // again meanwhile.
+    historyDialog.addEventListener('close', () => {
+        if (historyDialog.open) return;
+        viewing = null;
+        runningMeta = null;
+        historyView.querySelector('.ai-history-frame').removeAttribute('srcdoc');
+    });
+    document.body.appendChild(historyDialog);
+    return historyDialog;
+}
+
+// A part of the History view, its words as text.
+function historyElement(tag, className, text = '') {
+    const node = document.createElement(tag);
+    if (className) node.className = className;
+    if (tag === 'button') node.type = 'button';
+    if (text) node.textContent = text;
+    return node;
+}
+
+function historyMessage(...parts) {
+    const msg = document.createElement('p');
+    msg.className = 'ai-dialog-empty';
+    msg.append(...parts);
+    return msg;
+}
+
+function historyCard(promptText, meta, onOpen, { onDelete = null, extra = null, badge = '' } = {}) {
+    const card = document.createElement('div');
+    card.className = 'ai-history-item';
+    card.tabIndex = 0;
+    card.setAttribute('role', 'button');
+    const titleDiv = document.createElement('div');
+    titleDiv.className = 'ai-history-prompt';
+    if (badge) {
+        const mark = document.createElement('span');
+        mark.className = 'ai-history-badge';
+        mark.textContent = badge;
+        titleDiv.append(mark, ' ');
     }
-
-    function historyMessage(...parts) {
-        const msg = document.createElement('p');
-        msg.className = 'ai-dialog-empty';
-        msg.append(...parts);
-        return msg;
-    }
-
-    function historyCard(promptText, meta, onOpen, onDelete, extra = null) {
-        const card = document.createElement('div');
-        card.className = 'ai-history-item';
-        card.tabIndex = 0;
-        card.setAttribute('role', 'button');
-        const titleDiv = document.createElement('div');
-        titleDiv.className = 'ai-history-prompt';
-        titleDiv.textContent = promptText.slice(0, 100).replace(/\n/g, ' ');
-        const metaDiv = document.createElement('div');
-        metaDiv.className = 'ai-history-time';
-        metaDiv.textContent = meta;
-        card.addEventListener('click', (ev) => {
-            if (ev.target.closest('.history-del-btn, .ai-text-button')) return;
-            onOpen();
-        });
-        card.addEventListener('keydown', (ev) => {
-            if (ev.target !== card || (ev.key !== 'Enter' && ev.key !== ' ')) return;
-            ev.preventDefault();
-            onOpen();
-        });
+    titleDiv.append(promptLine(promptText));
+    const metaDiv = document.createElement('div');
+    metaDiv.className = 'ai-history-time';
+    metaDiv.textContent = meta;
+    card.addEventListener('click', (ev) => {
+        if (ev.target.closest('.history-del-btn, .ai-text-button')) return;
+        onOpen();
+    });
+    card.addEventListener('keydown', (ev) => {
+        if (ev.target !== card || (ev.key !== 'Enter' && ev.key !== ' ')) return;
+        ev.preventDefault();
+        onOpen();
+    });
+    const cardInfo = document.createElement('div');
+    cardInfo.className = 'ai-history-text';
+    cardInfo.append(titleDiv, metaDiv);
+    if (extra) cardInfo.append(extra);
+    card.append(cardInfo);
+    if (onDelete) {
         const delBtn = closeButton('Delete', 'ai-dialog-close history-del-btn');
         delBtn.addEventListener('click', (ev) => {
             ev.stopPropagation();
             onDelete(card);
         });
-        const cardInfo = document.createElement('div');
-        cardInfo.className = 'ai-history-text';
-        cardInfo.append(titleDiv, metaDiv);
-        if (extra) cardInfo.append(extra);
-        card.append(cardInfo, delBtn);
+        card.append(delBtn);
+    }
+    return card;
+}
+
+function dropCard(card) {
+    card.remove();
+    if (!historyList.querySelector('.ai-history-item')) historyList.replaceChildren(historyMessage('No history yet.'));
+}
+
+function cardFor(row) {
+    if (row.kind === 'running') {
+        const card = historyCard(row.prompt, row.status || 'Starting…', backToCurrent, { badge: 'In progress' });
+        card.classList.add('running');
+        runningMeta = card.querySelector('.ai-history-time');
         return card;
     }
-
-    // Runs that stopped before their last step: never in AI memory, kept
-    // here with the steps they got through.
-    function stoppedCards(dlg, listEl) {
-        return jobs.list().stopped.map((stoppedJob) => {
-            const retryButton = document.createElement('button');
-            retryButton.type = 'button';
-            retryButton.className = 'ai-text-button';
-            retryButton.textContent = retryLabel(stoppedJob);
-            retryButton.addEventListener('click', (ev) => {
-                ev.stopPropagation();
-                dlg.close();
-                setPanelOpen(true);
-                retryStopped(stoppedJob);
-            });
-            const actions = document.createElement('div');
-            actions.className = 'ai-history-actions';
-            actions.append(retryButton);
-            return historyCard(
-                combinePrompts(stoppedJob.prompts),
-                `${stoppedText(stoppedJob)} ${capitalized(relTime(stoppedJob.endedAt || stoppedJob.ts))}`,
-                () => {
-                    dlg.close();
-                    setPanelOpen(true);
-                    showStopped(stoppedJob);
-                },
-                (card) => {
-                    jobs.drop(stoppedJob.id);
-                    card.remove();
-                    if (!listEl.querySelector('.ai-history-item')) listEl.replaceChildren(historyMessage('No history yet.'));
-                },
-                actions
-            );
+    if (row.kind === 'stopped') {
+        const stoppedJob = row.job;
+        // Runs that stopped before their last step: never in AI memory,
+        // kept here with the steps they got through.
+        const retryButton = document.createElement('button');
+        retryButton.type = 'button';
+        retryButton.className = 'ai-text-button';
+        retryButton.textContent = retryLabel(stoppedJob);
+        retryButton.disabled = !!job;
+        if (job) retryButton.title = 'Wait for the run going now to end';
+        retryButton.addEventListener('click', (ev) => {
+            ev.stopPropagation();
+            retryFromHistory(stoppedJob);
         });
-    }
-
-    historyBtn.addEventListener('click', async () => {
-        const dlg = ensureHistoryDialog();
-        const listEl = dlg.querySelector('#ppHistoryList');
-        listEl.replaceChildren(historyMessage('Loading…'));
-        dlg.showModal();
-
-        const stopped = stoppedCards(dlg, listEl);
-        const enabled = await memoryEnabled();
-
-        if (!enabled) {
-            listEl.replaceChildren(...stopped, historyMessage('Memory is off. Turn it on in ', settingsLink(), ' to keep a history.'));
-            return;
-        }
-
-        let entries;
-        try { entries = await window.llmMemory.list({ appId: APP_ID, limit: 200 }); }
-        catch { entries = []; }
-        const userEntries = entries.filter(e => e.role === 'user').reverse();
-
-        if (!userEntries.length && !stopped.length) {
-            listEl.replaceChildren(historyMessage('No history yet.'));
-            return;
-        }
-
-        listEl.replaceChildren(...stopped);
-        for (const entry of userEntries) {
-            listEl.appendChild(historyCard(
-                entry.content,
-                relTime(entry.ts),
-                async () => {
-                    // The panes are being written: this would land in the middle.
-                    if (job) return;
-                    let sessionEntries;
-                    try { sessionEntries = await window.llmMemory.list({ sessionId: entry.sessionId }); }
-                    catch { sessionEntries = []; }
-                    const assistant = sessionEntries.find(e => e.role === 'assistant');
-                    if (assistant?.content) {
-                        try {
-                            const parsed = JSON.parse(assistant.content);
-                            if (parsed.html != null) htmlCodeArea.value = parsed.html;
-                            if (parsed.css  != null) cssCodeArea.value = parsed.css;
-                            if (parsed.js   != null) javascriptCodeArea.value = parsed.js;
-                        } catch {
-                            htmlCodeArea.value = assistant.content;
-                        }
-                        update();
-                        scheduleDraftSave();
-                    }
-                    dlg.close();
-                    setPanelOpen(true);
+        const actions = document.createElement('div');
+        actions.className = 'ai-history-actions';
+        actions.append(retryButton);
+        return historyCard(
+            combinePrompts(stoppedJob.prompts),
+            `${stoppedText(stoppedJob)} ${capitalized(relTime(stoppedJob.endedAt || stoppedJob.ts))}`,
+            () => showStoppedView(stoppedJob),
+            {
+                onDelete: (card) => {
+                    jobs.drop(stoppedJob.id);
+                    dropCard(card);
                 },
-                async (card) => {
-                    if (!window.llmMemory) return;
-                    try { await window.llmMemory.clear({ sessionId: entry.sessionId }); } catch {}
-                    card.remove();
-                    if (!listEl.querySelector('.ai-history-item')) listEl.replaceChildren(historyMessage('No history yet.'));
-                }
-            ));
+                extra: actions
+            }
+        );
+    }
+    const entry = row.entry;
+    return historyCard(entry.content, relTime(entry.ts), () => showMemoryView(entry), {
+        onDelete: async (card) => {
+            if (!window.llmMemory) return;
+            try { await window.llmMemory.clear({ sessionId: entry.sessionId }); } catch {}
+            dropCard(card);
         }
     });
+}
+
+// The list as it is now: the run going, the stopped ones, then memory.
+async function renderHistory({ loading = false } = {}) {
+    const draw = ++historyDraw;
+    viewing = null;
+    historyView.hidden = true;
+    historyView.querySelector('.ai-history-frame').removeAttribute('srcdoc');
+    historyList.hidden = false;
+    if (loading) historyList.replaceChildren(historyMessage('Loading…'));
+    const enabled = await memoryEnabled();
+    let entries = [];
+    if (enabled) {
+        try { entries = await window.llmMemory.list({ appId: APP_ID, limit: 200 }); }
+        catch { entries = []; }
+    }
+    if (draw !== historyDraw || !historyDialog.open) return;
+    runningMeta = null;
+    const rows = historyRows({
+        running: job ? { prompt: combinePrompts(job.prompts), status: job.status } : null,
+        stopped: jobs.list().stopped,
+        entries
+    });
+    const cards = rows.map(cardFor);
+    if (!enabled) cards.push(historyMessage('Memory is off. Turn it on in ', settingsLink(), ' to keep a history.'));
+    else if (!rows.length) cards.push(historyMessage('No history yet.'));
+    historyList.replaceChildren(...cards);
+}
+
+// A page as AI memory keeps it: the three panes, or older ones as HTML.
+function pageOf(content) {
+    try {
+        const parsed = JSON.parse(content);
+        if (parsed && typeof parsed === 'object') {
+            const text = (value) => (typeof value === 'string' ? value : '');
+            return { html: text(parsed.html), css: text(parsed.css), js: text(parsed.js) };
+        }
+    } catch { }
+    return { html: String(content || ''), css: '', js: '' };
+}
+
+// One item, beside the panes: its prompt and the page it made, drawn, to
+// look at or put into the panes.
+function showView({ when, prompt, label, page = null, text = '', retry = null }) {
+    historyDraw++;
+    runningMeta = null;
+    viewing = { page, retry };
+    historyView.querySelector('.ai-history-when').textContent = when;
+    historyView.querySelector('.ai-history-view-prompt').textContent = prompt;
+    historyView.querySelector('.ai-history-text-label').textContent = label;
+    const frame = historyView.querySelector('.ai-history-frame');
+    const box = historyView.querySelector('.ai-history-view-text');
+    frame.hidden = !page;
+    if (page) frame.srcdoc = previewDocument(page);
+    else frame.removeAttribute('srcdoc');
+    box.hidden = !!page;
+    box.textContent = text || 'Nothing was written.';
+    historyView.querySelector('.ai-history-use').textContent = retry ? retryLabel(retry) : 'Use this';
+    refreshView();
+    historyList.hidden = true;
+    historyView.hidden = false;
+    historyView.querySelector('.ai-history-back').focus({ preventScroll: true });
+}
+
+// Use this, or Retry, as the run is now.
+function refreshView() {
+    if (!viewing || !historyView) return;
+    const use = historyView.querySelector('.ai-history-use');
+    const hint = historyView.querySelector('.ai-history-hint');
+    let blocked = '';
+    if (viewing.retry) {
+        blocked = job ? 'running' : '';
+        hint.textContent = blocked
+            ? 'A run is going. Retry works once it ends, or after Stop.'
+            : 'Retry goes on from the step it stopped at, on the panes as they are now.';
+    } else {
+        const page = viewing.page || {};
+        blocked = useBlocked({ text: page.html + page.css + page.js, running: !!job });
+        hint.textContent = {
+            empty: 'This run left no page to use.',
+            running: 'A run is going. Use this works once it ends, or after Stop.'
+        }[blocked] || 'Use this puts this page in place of the three panes. Undo brings them back.';
+    }
+    use.disabled = !!blocked;
+}
+
+async function showMemoryView(entry) {
+    const draw = ++historyDraw;
+    let sessionEntries;
+    try { sessionEntries = await window.llmMemory.list({ sessionId: entry.sessionId }); }
+    catch { sessionEntries = []; }
+    if (draw !== historyDraw || !historyDialog.open) return;
+    const content = resultOf(sessionEntries);
+    showView({ when: `From History, ${relTime(entry.ts)}`, prompt: entry.content, label: 'The page it made', page: content ? pageOf(content) : null });
+}
+
+function showStoppedView(stoppedJob) {
+    const done = stoppedJob.done || {};
+    const steps = [done.name?.name && `Name: ${done.name.name}`, typeof done.plan === 'string' && done.plan.trim()].filter(Boolean).join('\n\n');
+    showView({
+        when: `${stoppedText(stoppedJob)} ${capitalized(relTime(stoppedJob.endedAt || stoppedJob.ts))}`,
+        prompt: combinePrompts(stoppedJob.prompts),
+        label: 'What it got to',
+        text: steps || stoppedJob.partial || '',
+        retry: stoppedJob
+    });
+}
+
+historyButton.addEventListener('click', () => {
+    ensureHistoryDialog().showModal();
+    renderHistory({ loading: true });
+});
+
+// Out of History, to the panes and the panel as they are, the run too.
+function backToCurrent() {
+    if (historyDialog?.open) historyDialog.close();
+    setPanelOpen(true);
+}
+
+// What History shows follows the run: it starts, it ends, it is saved.
+function historyChanged() {
+    if (!historyDialog?.open) return;
+    if (viewing) refreshView();
+    else renderHistory();
+}
+
+// The In progress card says what the status says.
+function historyStatus(current) {
+    if (runningMeta && job === current) runningMeta.textContent = current.status;
+}
+
+// A page put into the three panes, in place of what they had: Undo takes
+// it back.
+function useFromHistory(page) {
+    if (!page || useBlocked({ text: page.html + page.css + page.js, running: !!job })) return refreshView();
+    const before = panes();
+    htmlCodeArea.value = page.html;
+    cssCodeArea.value = page.css;
+    javascriptCodeArea.value = page.js;
+    update();
+    scheduleDraftSave();
+    last = null;
+    backToCurrent();
+    hideLive();
+    setStatus('Put in from History.', 'done');
+    offerUndo(before);
+}
+
+function retryFromHistory(stoppedJob) {
+    if (job) return refreshView();
+    backToCurrent();
+    retryStopped(stoppedJob);
 }
 
 // Memory helpers
@@ -428,8 +613,9 @@ function offerRetry() {
     if (last) statusButton('Retry', retry);
 }
 
-// The run going on: { controller, prompts, model, writing, next, cleared }.
-// writing turns true with the first words of the answer.
+// The run going on: { controller, prompts, model, writing, next, cleared,
+// status }. writing turns true with the first words of the answer; status
+// is what the status line says of it, History too.
 let job = null;
 // Prompts sent while the model was writing, for the run after this one.
 let waiting = [];
@@ -450,6 +636,9 @@ function setBusy(busy) {
     // Seen on the bar too, with the panel closed.
     toggleAiButton.classList.toggle('busy', busy);
     showSendButton();
+    // History shows a run as it starts; once it ends, when its record is
+    // kept (run).
+    if (busy) historyChanged();
 }
 
 // Send shows while a run goes on and the box has a prompt in it.
@@ -632,7 +821,7 @@ function untilPageStays() {
 async function run(prompts, { model, undoTo, resume, replaces = '', news = null } = {}) {
     const description = combinePrompts(prompts);
     const controller = new AbortController();
-    const current = { controller, prompts, model: undefined, writing: false, next: null, cleared: false, notice: '' };
+    const current = { controller, prompts, model: undefined, writing: false, next: null, cleared: false, notice: '', status: '' };
     job = current;
     last = null;
     hideSuggestion();
@@ -682,7 +871,9 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
         if (job !== current) return;
         const notice = current.notice && !current.writing ? current.notice + ' ' : '';
         const doing = wait ? `${wait}… · step ${at + 1} of ${STEPS.length}` : `${STEPS[at].label} (${at + 1} of ${STEPS.length})…`;
-        setStatus(`${notice}${doing}${where ? ' · ' + where : ''}${inUse ? ' · ' + inUse : ''}${waitingText()}`, 'busy');
+        current.status = `${notice}${doing}${where ? ' · ' + where : ''}${inUse ? ' · ' + inUse : ''}${waitingText()}`;
+        setStatus(current.status, 'busy');
+        historyStatus(current);
     };
     current.showWorking();
 
@@ -822,6 +1013,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
     if (next || current.cleared) {
         jobs.end(jobId, 'replaced');
         if (next) run(next, { undoTo });
+        else historyChanged();
         return;
     }
 
@@ -878,6 +1070,8 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
         }
     }
 
+    // Saved to AI memory by now: History lists it as any other.
+    historyChanged();
     // What was sent while it wrote runs now.
     if (!job && waiting.length) run(waiting.splice(0));
 }

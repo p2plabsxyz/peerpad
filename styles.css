@@ -45,7 +45,7 @@ body, * {
 
 /* The browser theme sets overflow: hidden on html and body, for the browser's
    own window, so the page itself never scrolls. main does instead, or Publish,
-   Fetch, the list of uploads and Create with AI below the editors are cut off. */
+   Fetch, the list of uploads and Local AI below the editors are cut off. */
 main {
     padding: var(--gap);
     height: 100vh;
@@ -275,7 +275,7 @@ span:hover {
     color: var(--browser-theme-primary-highlight);
 }
 
-/* The bar under the editors: publishing on the left, Create with AI in the
+/* The bar under the editors: publishing on the left, Local AI in the
    middle, fetching on the right. It keeps to the bottom of the window, so
    Publish and the AI panel are there without scrolling. */
 #dweb-bottom {
@@ -303,7 +303,7 @@ span:hover {
     gap: 6px;
 }
 
-/* The two sides share what the middle leaves, so Create with AI sits in the
+/* The two sides share what the middle leaves, so Local AI sits in the
    middle, and each wraps onto a line of its own before it squeezes. */
 .publish-controls,
 #fetchContainer {
@@ -316,7 +316,7 @@ span:hover {
 }
 
 /* AI turned off in PeerSky's Settings: PeerSky marks its own pages
-   data-peersky-ai="off", and Create with AI is not there at all. */
+   data-peersky-ai="off", and Local AI is not there at all. */
 html[data-peersky-ai="off"] #ai-toggle-container,
 html[data-peersky-ai="off"] #ai-container,
 html[data-peersky-ai="off"] #aiLogDialog {

@@ -43,7 +43,7 @@ function createEditor(selector, mode) {
 
     // Replay edits as an `input` event so the listeners already bound to the
     // textareas -- live preview here, draft autosave in dweb.js -- still fire.
-    // Not while Create with AI writes into a pane: then the preview catches up
+    // Not while Local AI writes into a pane: then the preview catches up
     // now and then, and the draft keeps the page as it was until the pane is
     // done.
     editor.on('change', () => {
@@ -57,7 +57,7 @@ function createEditor(selector, mode) {
     return editor;
 }
 
-// Panes Create with AI is writing into right now.
+// Panes Local AI is writing into right now.
 let liveWriters = 0;
 let previewTimer = null;
 // How often the preview is drawn while a pane is written.
@@ -108,7 +108,7 @@ if (hasCodeMirror) {
     console.warn('[codeEditor] CodeMirror did not load; falling back to plain textareas.');
 }
 
-// Create with AI writing into a pane as the words come. The pane is read
+// Local AI writing into a pane as the words come. The pane is read
 // only meanwhile, and its undo history gets one step for all of it: from
 // what it held before to what it holds at the end.
 //   show(text)    the answer so far
@@ -316,8 +316,8 @@ export function update() {
 }
 
 // A page in the preview that focuses something as it loads took the focus
-// from the pane or the prompt being typed in, at every redraw, and with Create
-// with AI writing that is every moment. It goes back where it was.
+// from the pane or the prompt being typed in, at every redraw, and with Local
+// AI writing that is every moment. It goes back where it was.
 function keepFocus() {
     const had = document.activeElement;
     if (!had || had === iframe || had === document.body) {

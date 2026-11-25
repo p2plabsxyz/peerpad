@@ -1,4 +1,4 @@
-// The Create with AI panel: the grip that makes the prompt taller sits in
+// The Local AI panel: the grip that makes the prompt taller sits in
 // the box's bottom right corner, the panel's scroll boxes show no bar, it
 // drops down once the steps are done, and it can say AI memory has news.
 // While the steps run, the draft keeps the page as it was before them, so a
@@ -39,7 +39,7 @@ describe("the panel's scroll boxes", () => {
 describe("the panel once the steps are done", () => {
   // It dropped down by itself for a while, and people lost the status, Undo
   // and Retry they were about to use.
-  it("stays open: only Create with AI closes it", () => {
+  it("stays open: only Local AI closes it", () => {
     assert.doesNotMatch(generator, /dropPanel|collapseAfter|classList\.add\('closing'\)/);
     assert.doesNotMatch(css, /#ai-container\.closing|ai-drop/);
     const hides = generator.match(/aiContainer\.classList\.(?:toggle|add)\('hidden'[^)]*\)/g) || [];

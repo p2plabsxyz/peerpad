@@ -4,9 +4,9 @@ Write code with local drafts, local LLMs, and publish over P2P
 
 Docs: https://github.com/p2plabsxyz/peersky-browser/blob/main/docs/P2P.md
 
-## Create with AI
+## Local AI
 
-**Create with AI** builds a page from a description in five steps: a name, a plan, then the HTML, the JavaScript and the CSS.
+**Local AI** builds a page from a description in five steps: a name, a plan, then the HTML, the JavaScript and the CSS.
 
 - The name and the plan show in the panel as they are written, and the code comes into its pane as the model writes it. The preview catches up every moment or so.
 - The pill under the prompt picks the model: **Automatic** (a model picked for each prompt) or one of your models, with where it is. A mark shows the ones that read pictures. The choice is kept for PeerPad alone, and if that model is gone later, Automatic takes over and the panel says so. With another AI server set in Settings, the pill only names its model.

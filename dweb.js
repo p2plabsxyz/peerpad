@@ -126,7 +126,7 @@ async function getDraftDriveUrl() {
     return draftDrivePending;
 }
 
-// While Create with AI writes a page, the draft keeps the panes as they were
+// While Local AI writes a page, the draft keeps the panes as they were
 // before it began, until every step is done: a reload in the middle then
 // finds the page as it was, not one pane new and two old.
 let heldPanes = null;

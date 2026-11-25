@@ -1,4 +1,4 @@
-// The text side of Create with AI, apart from the page so it can be tested
+// The text side of Local AI, apart from the page so it can be tested
 // without one: the five steps of a page and what each asks the model, the
 // code in an answer, and what an error tells a person.
 

@@ -862,7 +862,14 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
     if (changed) update();
 
     let where = '';
+    // Whether a step of this run has said where it runs, and whether this
+    // step has: each step is an answer of its own, which may run on another
+    // device than the one before.
     let routed = false;
+    let stepRouted = false;
+    // Set once a step's answer moved to another device, which the steps
+    // after it do not say until they say where they run.
+    let moved = false;
     // The model the route names, for where the answer went on.
     let answeredBy = '';
     // Set while the step's answer waits for another to finish.
@@ -901,6 +908,12 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
 
         for (; at < STEPS.length && !controller.signal.aborted; at++) {
             const step = STEPS[at];
+            stepRouted = false;
+            if (moved) {
+                moved = false;
+                where = answeredBy;
+                inUse = '';
+            }
             current.showWorking();
             jobs.update(jobId, { step: at, label: step.label, partial: '' });
             log(step.label);
@@ -935,9 +948,11 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                     wait = '';
                     current.showWorking();
                 }
-                // The first piece says where the answer runs (PeerSky's own pages).
-                if (value?.route && !routed) {
+                // The first piece of a step says where its answer runs
+                // (PeerSky's own pages), after one that moved too.
+                if (value?.route && !stepRouted) {
                     routed = true;
+                    stepRouted = true;
                     where = routeText(value.route, picker.nameOf(current.model));
                     answeredBy = routeModel(value.route, picker.nameOf(current.model));
                     inUse = memoryInUse(value.route);
@@ -948,6 +963,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                 // that one.
                 if (value?.recovered && typeof value.recovered === 'object') {
                     where = movedText(value.recovered, answeredBy);
+                    moved = true;
                     inUse = '';
                     current.showWorking();
                 }

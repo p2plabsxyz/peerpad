@@ -106,6 +106,19 @@ describe("a model that repeats itself", () => {
   });
 });
 
+// Each of the five steps is an answer of its own, which may run on another
+// device. The status said where the first one ran for the whole run, so
+// after a step moved to another device, the steps after it still said they
+// had moved.
+describe("where each step runs", () => {
+  it("is said by each step's first piece, and a move only for the step that moved", () => {
+    const steps = generator.slice(generator.indexOf("for (; at < STEPS.length"));
+    assert.match(steps, /const step = STEPS\[at\];\n\s+stepRouted = false;\n\s+if \(moved\) \{\n\s+moved = false;\n\s+where = answeredBy;/);
+    assert.match(steps, /if \(value\?\.route && !stepRouted\) \{\n\s+routed = true;\n\s+stepRouted = true;\n\s+where = routeText\(/);
+    assert.match(steps, /if \(value\?\.recovered && typeof value\.recovered === 'object'\) \{\n\s+where = movedText\(value\.recovered, answeredBy\);\n\s+moved = true;/);
+  });
+});
+
 // An old prompt opened from History while a run went came to nothing, and
 // with no run it went over the three panes at once, with no Undo.
 describe("History during a run", () => {

@@ -58,8 +58,35 @@ describe('the code in an answer', () => {
 
     it('keeps a thinking model\'s thoughts out', () => {
         assert.equal(stripThink('<think>hmm</think>\n<b>hi</b>'), '<b>hi</b>');
+        assert.equal(stripThink('<think>still going'), '');
+        assert.equal(stripThink('<b>hi</b>'), '<b>hi</b>');
         assert.equal(deltaText({ content: 'a', reasoning_content: 'b' }), 'a');
         assert.equal(deltaText('c'), 'c');
+    });
+
+    // DeepSeek R1 and its distills think in a block their prompt opened: the
+    // thinking comes with no opening tag, only "</think>" where it ends.
+    it('keeps out thinking that has no opening tag', () => {
+        const thought = 'Alright, the user wants a page about bees.\nA heading and a button. That should do it.\n';
+        const code = '```html\n<h1>Bees</h1>\n```';
+        assert.equal(stripThink(`${thought}</think>\n\n${code}`), code);
+        assert.equal(stripThink(`\n${thought}\n</think>${code}`), code);
+        // The block closed at once, then the model thought on and closed again.
+        assert.equal(stripThink(`\n</think>\n\n${thought}</think>\n\n${code}`), code);
+        assert.equal(stripThink(`</think>\n\n${code}`), code);
+        // While it streams: the tag has come, the code has not.
+        assert.equal(stripThink(`${thought}</think>`), thought);
+        // The code a step writes is read from the answer alone.
+        assert.equal(codeFrom(stripThink(`${thought}</think>\n\n${code}`), 'html'), '<h1>Bees</h1>');
+    });
+
+    it('keeps a tag that is part of the answer: in code, or only named', () => {
+        for (const text of [
+            'Close the block with `</think>` and go on.',
+            '```html\n<think>\nplan\n</think>\n<p>hi</p>\n```',
+            'DeepSeek R1 thinks between <think> and </think> tags.',
+            'Its thinking ends with </think> and the answer follows.'
+        ]) assert.equal(stripThink(text), text);
     });
 });
 

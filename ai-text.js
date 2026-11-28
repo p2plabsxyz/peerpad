@@ -27,8 +27,13 @@ export function errorText(error) {
     if (/^The (request|pipeline) took too long/.test(message)) return 'The model took too long. The device running it may be busy or slow.';
     // The engine's words come with llama.cpp's own log lines after them.
     if (/^llama\.cpp stopped/.test(message)) return 'The model stopped while it was writing.';
+    // PeerSky's words for too much to read are AI Chat's ("this chat", "fewer
+    // files"): here it is the page's code.
+    if (/^This chat is more than the model can read at once/.test(message)) return PAGE_TOO_LONG;
     return message;
 }
+
+export const PAGE_TOO_LONG = "This page's code is more than the model can read at once. Ask for a smaller page, or for one change at a time.";
 
 // Errors that the AI settings fix: no model yet, AI turned off, a model that
 // cannot be reached, or one that sends the person there.

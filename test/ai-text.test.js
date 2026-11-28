@@ -118,6 +118,8 @@ describe('a step that takes long', () => {
         assert.equal(errorText(new Error("Error invoking remote method 'llm-iterate-next': Error: The request took too long")), 'The model took too long. The device running it may be busy or slow.');
         assert.match(errorText(new Error('The model sent nothing for 2 minutes, so this stopped.')), /sent nothing for 2 minutes/);
         assert.equal(errorText(new Error('llama.cpp stopped while answering: 24.23 I srv operator(): cleaning up before exit...')), 'The model stopped while it was writing.');
+        // Too much to read is said of the page, not in AI Chat's words for a chat.
+        assert.equal(errorText(new Error("Error invoking remote method 'llm-chat-stream': Error: This chat is more than the model can read at once. Start a new chat, or send fewer or shorter files.")), "This page's code is more than the model can read at once. Ask for a smaller page, or for one change at a time.");
         assert.ok(needsSettings('LLM API is disabled'));
     });
 

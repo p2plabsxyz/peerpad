@@ -4,9 +4,9 @@ import { scheduleDraftSave, holdDraft, releaseDraft } from './dweb.js';
 import { SYSTEM_PROMPT, STEPS, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
 import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
 import { createModelMenu, routeText, routeModel, memoryInUse, movedText } from './model-menu.js';
-import { createJobStore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
+import { createJobStore, dropStoppedBefore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
 import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
-import { CONTEXT_ENTRIES, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
+import { CONTEXT_ENTRIES, dropRecordsBefore, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
 import { historyRows, promptLine, resultOf, useBlocked } from './ai-history.js';
 
 const APP_ID = 'peerpad';
@@ -122,6 +122,20 @@ async function memoryEnabled() {
     if (!window.llmMemory) return false;
     try { return !!(await window.llmMemory.isEnabled()); } catch { return false; }
 }
+
+// Clear memory in Settings > AI / LLMs clears what Local AI kept in this
+// page's own storage too, which PeerSky cannot reach: the stopped runs, with
+// their prompts and the words so far, and what the page keeps of the memory
+// it was made with. PeerSky says when memory was last cleared; what is from
+// before goes, as the page loads and each time History opens.
+async function forgetCleared() {
+    let at = 0;
+    try { at = Number(await window.llmMemory?.clearedAt?.(APP_ID)) || 0; } catch { }
+    if (!(at > 0)) return;
+    dropStoppedBefore(storage, APP_ID, at);
+    dropRecordsBefore(storage, APP_ID, at);
+}
+forgetCleared();
 
 // ---- History ----
 
@@ -334,6 +348,7 @@ async function renderHistory({ loading = false } = {}) {
     historyView.querySelector('.ai-history-frame').removeAttribute('srcdoc');
     historyList.hidden = false;
     if (loading) historyList.replaceChildren(historyMessage('Loading…'));
+    await forgetCleared();
     const enabled = await memoryEnabled();
     let entries = [];
     if (enabled) {

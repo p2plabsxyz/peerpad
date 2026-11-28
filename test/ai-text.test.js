@@ -91,7 +91,7 @@ describe('the code in an answer', () => {
 });
 
 describe('a step that takes long', () => {
-    // His "10 fastest animals" site stopped on step 5, the CSS, with "The
+    // A "10 fastest animals" site stopped on step 5, the CSS, with "The
     // request took too long": the AI mesh gives a request on another device
     // ten minutes in all, however steadily its words come. PeerPad's own wait
     // starts again with each piece, so it never ends a step that is writing.

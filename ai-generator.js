@@ -6,7 +6,7 @@ import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
 import { createModelMenu, routeText, routeModel, memoryInUse, movedText } from './model-menu.js';
 import { createJobStore, dropStoppedBefore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
 import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
-import { CONTEXT_ENTRIES, dropRecordsBefore, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
+import { CONTEXT_ENTRIES, askDevices, devicesContext, dropRecordsBefore, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
 import { historyRows, promptLine, resultOf, useBlocked } from './ai-history.js';
 
 const APP_ID = 'peerpad';
@@ -525,12 +525,15 @@ function relTime(ts) {
 }
 
 // The latest of AI memory as the run's context, and the newest entry's time,
-// which the page keeps so later entries can be told apart as new. Null with
-// memory off.
-async function buildMemoryContext() {
+// which the page keeps so later entries can be told apart as new, with what
+// the person's other devices remember about what it was asked (ai-memory.js
+// askDevices). Null with memory off.
+async function buildMemoryContext(prompt = '') {
     if (!(await memoryEnabled())) return null;
     try {
-        return memoryContext(await window.llmMemory.list({ limit: CONTEXT_ENTRIES }));
+        const [entries, items] = await Promise.all([window.llmMemory.list({ limit: CONTEXT_ENTRIES }), askDevices(window.llmMemory, prompt)]);
+        const context = memoryContext(entries);
+        return { ...context, text: context.text + devicesContext(items) };
     } catch {
         return { text: '', newest: '' };
     }
@@ -918,7 +921,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                 current.showWorking();
             }
         });
-        memory = await buildMemoryContext();
+        memory = await buildMemoryContext(description);
         const sysMsg = { role: 'system', content: SYSTEM_PROMPT + (memory?.text || '') + (news ? newsContext(news) : '') };
 
         for (; at < STEPS.length && !controller.signal.aborted; at++) {

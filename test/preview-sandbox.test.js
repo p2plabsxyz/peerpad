@@ -8,6 +8,7 @@ import vm from 'node:vm'
 
 const html = readFileSync(new URL('../index.html', import.meta.url), 'utf8')
 const editor = readFileSync(new URL('../codeEditor.js', import.meta.url), 'utf8')
+const share = readFileSync(new URL('../share.js', import.meta.url), 'utf8')
 
 test('the preview frame is sandboxed with an origin of its own', () => {
   const frame = /<iframe id="viewer"[^>]*>/.exec(html)?.[0]
@@ -22,8 +23,10 @@ test('the preview frame is sandboxed with an origin of its own', () => {
 })
 
 test('pages that use storage get a store of their own instead of an error', () => {
-  const shim = /const STORAGE_SHIM = `([\s\S]*?)`;/.exec(editor)?.[1]
+  // In share.js, which AI Chat's site previews use too.
+  const shim = /export const STORAGE_SHIM = `([\s\S]*?)`;/.exec(share)?.[1]
   assert.ok(shim, 'the shim is there')
+  assert.match(editor, /import \{ STORAGE_SHIM \} from '\.\/share\.js';/)
   assert.match(editor, /<script>\$\{STORAGE_SHIM\}<\/script>\s*<style>\$\{getPreviewCSS\(\)\}/)
   // A window whose storage throws, as in a sandbox.
   const window = {}

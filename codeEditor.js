@@ -1,4 +1,5 @@
 import { $, loadingSpinner, backdrop, iframe } from './common.js'; // Import common functions
+import { STORAGE_SHIM } from './share.js';
 
 // Language mode per pane. htmlmixed keeps inline <script> and <style> coloured
 // the same way the published file will read.
@@ -236,28 +237,6 @@ export let basicCSS = `
         color: #000000;
     }
 `;
-
-// The preview is sandboxed with an origin of its own, where the browser's
-// storage throws. Pages that keep things in localStorage or sessionStorage
-// get a store that lasts until the next redraw instead of failing.
-const STORAGE_SHIM = `(function () {
-  function store () {
-    var items = new Map();
-    return {
-      getItem: function (k) { k = String(k); return items.has(k) ? items.get(k) : null; },
-      setItem: function (k, v) { items.set(String(k), String(v)); },
-      removeItem: function (k) { items.delete(String(k)); },
-      clear: function () { items.clear(); },
-      key: function (i) { return Array.from(items.keys())[i] ?? null; },
-      get length () { return items.size; }
-    };
-  }
-  ['localStorage', 'sessionStorage'].forEach(function (name) {
-    try { void window[name]; } catch (e) {
-      try { Object.defineProperty(window, name, { value: store(), configurable: true }); } catch (e2) {}
-    }
-  });
-})();`;
 
 // CSS for iframe preview: Use current theme colors
 function getPreviewCSS() {

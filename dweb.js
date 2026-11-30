@@ -1,6 +1,7 @@
 import { update, showSpinner, basicCSS } from './codeEditor.js';
 import { $, uploadButton, protocolSelect, fetchButton, fetchCidInput } from './common.js';
 import { STARTER_PROJECT } from './starter.js';
+import { publish, resolveDriveUrl } from './share.js';
 
 // Safe localStorage access helpers
 function safeLocalStorageGet(key) {
@@ -23,64 +24,12 @@ const DRIVE_NAME = 'p2p-editor';
 const DRAFT_DRIVE_NAME = 'p2p-editor-drafts';
 const DRAFT_FILE = 'draft.json';
 const STARTER_SEEDED_KEY = 'peerpad:starterSeeded';
-const DRIVE_LOOKUP_TIMEOUT_MS = 4000;
 const DRAFT_DRIVE_LOOKUP_TIMEOUT_MS = 2000;
-const DRIVE_LOOKUP_ATTEMPTS = 3;
-const DRIVE_LOOKUP_RETRY_DELAY_MS = 250;
 let draftDriveUrl = null;
 let draftDrivePending = null;
 let saveTimer = null;
 let lastDraftPayload = null;
 const saveDelay = 400;
-
-function delay(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-// Without a timeout a silent hyper node leaves the caller waiting forever,
-// which is how the publish spinner ends up spinning with nothing behind it.
-async function fetchWithTimeout(url, options, timeoutMs) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        return await fetch(url, { ...options, signal: controller.signal });
-    } finally {
-        clearTimeout(timer);
-    }
-}
-
-// Resolving a named drive is the first thing that touches the hyper node, and
-// the very first POST for a name it has never opened can hang or come back 500
-// while the SDK is still warming up. A later POST for the same name answers
-// immediately, so abandon a stalled attempt and ask again instead of failing
-// the whole publish on one cold call.
-async function resolveDriveUrl(name, timeoutMs) {
-    let lastError;
-    for (let attempt = 1; attempt <= DRIVE_LOOKUP_ATTEMPTS; attempt += 1) {
-        try {
-            const response = await fetchWithTimeout(
-                `hyper://localhost/?key=${encodeURIComponent(name)}`,
-                { method: 'POST' },
-                timeoutMs
-            );
-            if (!response.ok) {
-                throw new Error(`Failed to generate Hyperdrive key: ${response.statusText}`);
-            }
-            const url = (await response.text()).trim();
-            if (!url.startsWith('hyper://')) {
-                throw new Error(`Invalid Hyperdrive URL received: ${url}`);
-            }
-            return url;
-        } catch (error) {
-            lastError = error;
-            console.warn(`[resolveDriveUrl] Attempt ${attempt}/${DRIVE_LOOKUP_ATTEMPTS} for "${name}" failed:`, error);
-            if (attempt < DRIVE_LOOKUP_ATTEMPTS) {
-                await delay(DRIVE_LOOKUP_RETRY_DELAY_MS);
-            }
-        }
-    }
-    throw lastError;
-}
 
 const htmlCodeArea = $('#htmlCode');
 const cssCodeArea = $('#cssCode');
@@ -355,68 +304,17 @@ async function uploadFile(file) {
     console.log(`[uploadFile] Uploading ${file.name}, protocol: ${protocol}`);
 
     try {
-        let url;
-        if (protocol === 'hyper') {
-            // Resolved inside the try: a failed lookup used to escape past the
-            // finally below, leaving the spinner up and the error only in the
-            // console.
-            const driveUrl = await getOrCreateHyperdrive();
-            url = `${driveUrl}${encodeURIComponent(file.name)}`;
-            console.log(`[uploadFile] Hyper URL: ${url}`);
-        } else {
-            url = `ipfs://bafyaabakaieac/${encodeURIComponent(file.name)}?peerskyOrigin=${encodeURIComponent(window.location.href)}`;
-            console.log(`[uploadFile] IPFS URL: ${url}`);
-        }
-
-        const response = await fetch(url, {
-            method: 'PUT',
-            body: file, // Send raw file bytes
-            headers: {
-                'Content-Type': file.type || 'text/html'
-            }
-        });
-
-        console.log(`[uploadFile] Response status: ${response.status}, ok: ${response.ok}`);
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error(`[uploadFile] Error uploading ${file.name}: ${errorText}`);
-            addError(file.name, errorText);
-            return;
-        }
-
-        const finalUrl = protocol === 'hyper' ? url : response.headers.get('Location');
-        addURL(finalUrl);
+        // A failed drive lookup is caught here too: it used to escape past
+        // the finally below, leaving the spinner up and the error only in
+        // the console.
+        const url = await publish({ protocol, files: [file], driveName: DRIVE_NAME, origin: window.location.href });
+        addURL(url);
     } catch (error) {
         console.error(`[uploadFile] Error uploading ${file.name}:`, error);
         addError(file.name, error.message);
     } finally {
         showSpinner(false);
     }
-}
-
-let hyperdriveUrl = null;
-let hyperdrivePending = null;
-
-async function getOrCreateHyperdrive() {
-    if (hyperdriveUrl) {
-        return hyperdriveUrl;
-    }
-    if (!hyperdrivePending) {
-        hyperdrivePending = resolveDriveUrl(DRIVE_NAME, DRIVE_LOOKUP_TIMEOUT_MS)
-            .then((url) => {
-                hyperdriveUrl = url;
-                console.log(`[getOrCreateHyperdrive] Hyperdrive URL: ${url}`);
-                return url;
-            })
-            .catch((error) => {
-                console.error('[getOrCreateHyperdrive] Error generating Hyperdrive key:', error);
-                throw error;
-            })
-            .finally(() => {
-                hyperdrivePending = null;
-            });
-    }
-    return hyperdrivePending;
 }
 
 function addURL(url) {

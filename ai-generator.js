@@ -42,8 +42,7 @@ const cssCodeArea = $('#cssCode');
 const javascriptCodeArea = $('#javascriptCode');
 
 try {
-    // What was left in the box, empty too once a run took it; the example
-    // prompt shows only before anything was.
+    // What was left in the box, empty too once a run took it.
     const saved = localStorage.getItem(PROMPT_STORAGE);
     if (saved != null) aiPromptBox.value = saved;
 } catch { }

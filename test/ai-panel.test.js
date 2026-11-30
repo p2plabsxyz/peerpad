@@ -76,6 +76,12 @@ describe("the settings icon", () => {
     assert.ok(html.indexOf('id="ai-settings"') > html.indexOf('id="ai-container"'));
     assert.match(css, /\.ai-settings::before \{[^}]*--icon-gear/);
   });
+
+  // An error the settings fix links to them by the name Settings gives them.
+  it("is named as Settings names it in the link under an error", () => {
+    assert.match(generator, /link\.textContent = ["']Open Settings > AI \/ LLMs["'];/);
+    assert.doesNotMatch(generator, /AI\/LLM/);
+  });
 });
 
 describe("a run stopped by a reload", () => {

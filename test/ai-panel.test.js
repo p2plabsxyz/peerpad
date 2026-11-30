@@ -114,8 +114,8 @@ describe("the draft while the steps run", () => {
 
 describe("a model that repeats itself", () => {
   it("is stopped as a step streams, its pane put back, and said plainly with Retry step", () => {
-    // The panes are code, judged as code.
-    assert.match(generator, /loop = findLoop\(stripThink\(content\), \{ code: !!step\.pane \}\);\n\s+if \(loop\) \{\n\s+controller\.abort\(\);/);
+    // The panes are code, judged as code, and so is a change to them.
+    assert.match(generator, /loop = findLoop\(stripThink\(content\), \{ code: !!step\.pane \|\| mode === 'edit' \}\);\n\s+if \(loop\) \{\n\s+controller\.abort\(\);/);
     assert.match(generator, /jobs\.end\(jobId, 'loop'\);/);
     assert.match(generator, /setStatus\(LOOP_STOPPED, 'error'\);\n\s+statusButton\(at > 0 \? `Retry step \$\{at \+ 1\}` : 'Retry', retryStep\);/);
   });
@@ -127,8 +127,8 @@ describe("a model that repeats itself", () => {
 // had moved.
 describe("where each step runs", () => {
   it("is said by each step's first piece, and a move only for the step that moved", () => {
-    const steps = generator.slice(generator.indexOf("for (; at < STEPS.length"));
-    assert.match(steps, /const step = STEPS\[at\];\n\s+stepRouted = false;\n\s+if \(moved\) \{\n\s+moved = false;\n\s+where = answeredBy;/);
+    const steps = generator.slice(generator.indexOf("for (; at < steps.length"));
+    assert.match(steps, /const step = steps\[at\];\n\s+stepRouted = false;\n\s+if \(moved\) \{\n\s+moved = false;\n\s+where = answeredBy;/);
     assert.match(steps, /if \(value\?\.route && !stepRouted\) \{\n\s+routed = true;\n\s+stepRouted = true;\n\s+where = routeText\(/);
     assert.match(steps, /if \(value\?\.recovered && typeof value\.recovered === 'object'\) \{\n\s+where = movedText\(value\.recovered, answeredBy\);\n\s+moved = true;/);
   });

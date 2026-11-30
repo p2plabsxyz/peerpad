@@ -65,7 +65,7 @@
         <section id="ai-container" class="hidden" aria-labelledby="ai-title">
             <div class="ai-head">
                 <h2 id="ai-title">Local AI</h2>
-                <p id="ai-hint">Builds a page from a description. It replaces the three panes.</p>
+                <p id="ai-hint">Builds a new page, changes this one, or answers a question about it.</p>
                 <a id="ai-settings" class="ai-settings" href="peersky://settings/llm" target="_blank" rel="noopener" aria-label="AI / LLM settings" title="AI / LLM settings"></a>
             </div>
             <div id="ai-suggest" class="ai-suggest hidden" role="status">
@@ -76,7 +76,7 @@
                 </div>
             </div>
             <div class="ai-prompt">
-                <textarea id="aiPromptBox" rows="3" aria-labelledby="ai-title" aria-describedby="ai-hint" placeholder="Describe the page you want"></textarea>
+                <textarea id="aiPromptBox" rows="3" aria-labelledby="ai-title" aria-describedby="ai-hint" placeholder="Describe a page, a change, or ask about this page"></textarea>
                 <div class="ai-prompt-bar">
                     <div id="ai-model" class="ai-model"></div>
                 </div>
@@ -87,8 +87,8 @@
                 <p id="ai-status" role="status"></p>
                 <button id="showAiLog" class="bar-button quiet" type="button">Logs</button>
             </div>
-            <!-- The name and the plan as the model writes them; the code goes into the panes.
-                 Once the steps are done it closes to one line, which opens it again. -->
+            <!-- The name and the plan as the model writes them, an answer, or a change before it
+                 goes into the panes. Once it is done it closes to one line, which opens it again. -->
             <div id="ai-live" class="hidden">
                 <button id="ai-live-toggle" type="button" aria-expanded="true" aria-controls="ai-live-text">
                     <span class="ai-live-arrow" aria-hidden="true"></span>

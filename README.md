@@ -6,13 +6,18 @@ Docs: https://github.com/p2plabsxyz/peersky-browser/blob/main/docs/P2P.md
 
 ## Local AI
 
-**Local AI** builds a page from a description in five steps: a name, a plan, then the HTML, the JavaScript and the CSS.
+**Local AI** builds a new page, changes the page you have, or answers a question about it, as P2PMD's Local AI does for a note. It reads which one from the prompt, without a model:
+
+- **A question, or an ask that only reads the code** ("how does the score work?", "explain the code") is answered under the prompt. The panes stay as they are.
+- **A change** ("make the bird bigger", "I want a bikini emoji instead of a bird", "add a pause button") goes to the model with the page. It writes again only the parts it changes, and only the lines that differ go into the panes: lines it wrote the same, or spaced another way, stay as you had them, and code it left out ("// ... rest unchanged") stays too. It takes code out only when you ask for less. The panes are read only until it is in. The status says what changed ("Changed 2 places in the JavaScript."), with **Undo**.
+- **A new page** is built in empty panes, when you ask for one ("make a todo app", "a new game: snake", "start over"), or when you describe a page in the starter page PeerPad opens with. It takes five steps: a name, a plan, then the HTML, the JavaScript and the CSS.
+- Anything else is answered, as a question is.
 
 - The name and the plan show in the panel as they are written, and the code comes into its pane as the model writes it. The preview catches up every moment or so.
 - The pill under the prompt picks the model: **Automatic** (a model picked for each prompt) or one of your models, with where it is. A mark shows the ones that read pictures. The choice is kept for PeerPad alone, and if that model is gone later, Automatic takes over and the panel says so. With another AI server set in Settings, the pill only names its model.
 - While it works, the status says the step, which model writes it, and the memory it holds there, as in "Writing the CSS (5 of 5)… · Qwen3.5 9B on Studio · 7.4 GB memory in use".
 - Prompts sent while it works are taken (Ctrl/Cmd+Enter, or Send). Before the model has begun to write, it starts again with all of them, so one page covers them; once it writes, they run after it. Stop ends it and puts the prompts that did not run back in the box.
-- Once it is done the prompt box is empty for the next one. **Undo** puts the three panes back as they were, and Cmd+Z in a pane takes back what the AI wrote there in one step. **Retry** builds the page again from the same prompt with the same model, in place of the last one.
+- Once it is done the prompt box is empty for the next one. **Undo** puts the three panes back as they were, and Cmd+Z in a pane takes back what the AI wrote there in one step. **Retry** builds the page again from the same prompt with the same model, in place of the last one. After a change, Retry asks for it again on the page as it was before it.
 - A step waits as long as the model keeps writing. One that sends nothing for two minutes (five before its first words, while the model may still be loading) stops, and **Retry step N** runs it again on what the steps before it made.
 - **Clear** empties the prompt with the three panes.
 - A reload in the middle of the steps loses nothing: the panes are as they were before Generate (the draft keeps them that way until every step is done), the prompt is back in the box, and History lists the run as stopped at its step, with **Retry step N**, which goes on from the steps already made. A stopped run is never saved to AI memory as if it had finished.

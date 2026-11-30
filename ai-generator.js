@@ -1,13 +1,15 @@
 import { $ } from './common.js';
 import { update, livePane, previewDocument } from './codeEditor.js';
 import { scheduleDraftSave, holdDraft, releaseDraft } from './dweb.js';
-import { SYSTEM_PROMPT, STEPS, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
+import { SYSTEM_PROMPT, STEPS, PAGE_TOO_LONG, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
 import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
 import { createModelMenu, routeText, routeModel, memoryInUse, movedText } from './model-menu.js';
 import { createJobStore, dropStoppedBefore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
 import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
 import { CONTEXT_ENTRIES, askDevices, devicesContext, dropRecordsBefore, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
 import { historyRows, promptLine, resultOf, useBlocked } from './ai-history.js';
+import { modeFor } from './ai-mode.js';
+import { PARTS, ONE_STEP, ANSWER_TOKENS, pageMessages, planPageEdit, editSummary, editTokens } from './ai-edit.js';
 
 const APP_ID = 'peerpad';
 const PROMPT_STORAGE = 'editor-ai-prompt';
@@ -367,12 +369,14 @@ async function renderHistory({ loading = false } = {}) {
     historyList.replaceChildren(...cards);
 }
 
-// A page as AI memory keeps it: the three panes, or older ones as HTML.
+// A page as AI memory keeps it: the three panes, or older ones as HTML. An
+// answer to a question about the page is kept as { answer }.
 function pageOf(content) {
     try {
         const parsed = JSON.parse(content);
         if (parsed && typeof parsed === 'object') {
             const text = (value) => (typeof value === 'string' ? value : '');
+            if (typeof parsed.answer === 'string') return { answer: parsed.answer };
             return { html: text(parsed.html), css: text(parsed.css), js: text(parsed.js) };
         }
     } catch { }
@@ -381,10 +385,10 @@ function pageOf(content) {
 
 // One item, beside the panes: its prompt and the page it made, drawn, to
 // look at or put into the panes.
-function showView({ when, prompt, label, page = null, text = '', retry = null }) {
+function showView({ when, prompt, label, page = null, text = '', retry = null, answer = false }) {
     historyDraw++;
     runningMeta = null;
-    viewing = { page, retry };
+    viewing = { page, retry, answer };
     historyView.querySelector('.ai-history-when').textContent = when;
     historyView.querySelector('.ai-history-view-prompt').textContent = prompt;
     historyView.querySelector('.ai-history-text-label').textContent = label;
@@ -414,10 +418,10 @@ function refreshView() {
             ? 'A run is going. Retry works once it ends, or after Stop.'
             : 'Retry goes on from the step it stopped at, on the panes as they are now.';
     } else {
-        const page = viewing.page || {};
+        const page = viewing.page || { html: '', css: '', js: '' };
         blocked = useBlocked({ text: page.html + page.css + page.js, running: !!job });
         hint.textContent = {
-            empty: 'This run left no page to use.',
+            empty: viewing.answer ? 'An answer leaves the panes as they are.' : 'This run left no page to use.',
             running: 'A run is going. Use this works once it ends, or after Stop.'
         }[blocked] || 'Use this puts this page in place of the three panes. Undo brings them back.';
     }
@@ -431,7 +435,10 @@ async function showMemoryView(entry) {
     catch { sessionEntries = []; }
     if (draw !== historyDraw || !historyDialog.open) return;
     const content = resultOf(sessionEntries);
-    showView({ when: `From History, ${relTime(entry.ts)}`, prompt: entry.content, label: 'The page it made', page: content ? pageOf(content) : null });
+    const page = content ? pageOf(content) : null;
+    const when = `From History, ${relTime(entry.ts)}`;
+    if (page?.answer !== undefined) showView({ when, prompt: entry.content, label: 'The answer', text: page.answer, answer: true });
+    else showView({ when, prompt: entry.content, label: 'The page it made', page });
 }
 
 function showStoppedView(stoppedJob) {
@@ -693,7 +700,7 @@ function sendPrompt() {
     const prompt = aiPromptBox.value.trim();
     if (!prompt) {
         if (job) return;
-        setStatus('Describe the page first.', 'error');
+        setStatus('Write a prompt first.', 'error');
         promptMissing = true;
         aiPromptBox.focus();
         return;
@@ -730,7 +737,7 @@ function retry() {
     if (job || !last) return;
     takeBack(last.prompts);
     const undoTo = last.applied && samePanes(panes(), last.after) ? last.undoTo : undefined;
-    run(last.prompts, { model: last.model, undoTo, replaces: last.retryOf });
+    run(last.prompts, { model: last.model, undoTo, replaces: last.retryOf, mode: last.mode });
 }
 
 // The step that failed again, on what the steps before it made.
@@ -738,13 +745,19 @@ function retryStep() {
     if (job || !last?.resume) return;
     takeBack(last.prompts);
     const undoTo = !last.applied || samePanes(panes(), last.after) ? last.undoTo : undefined;
-    run(last.prompts, { model: last.model, undoTo, resume: last.resume, replaces: last.retryOf });
+    run(last.prompts, { model: last.model, undoTo, resume: last.resume, replaces: last.retryOf, mode: last.mode });
 }
 
 // ---- Runs that stopped before their last step ----
 
 function modelOf(stoppedJob) {
     return stoppedJob.model === null ? undefined : stoppedJob.model;
+}
+
+// A stopped run of five steps was a new page; one of one step runs again as
+// the prompt reads on the panes as they are.
+function modeOf(stoppedJob) {
+    return stoppedJob.steps > 1 ? 'new' : undefined;
 }
 
 // The steps a stopped run got through, to go on from the one it stopped at.
@@ -764,7 +777,7 @@ function showStopped(stoppedJob) {
     if (job) return;
     if (!aiPromptBox.value.includes(stoppedJob.prompts.join('\n\n'))) putBack(stoppedJob.prompts);
     const resume = resumeOf(stoppedJob);
-    last = { prompts: stoppedJob.prompts, model: modelOf(stoppedJob), undoTo: undefined, after: null, applied: false, resume, retryOf: stoppedJob.id };
+    last = { prompts: stoppedJob.prompts, model: modelOf(stoppedJob), undoTo: undefined, after: null, applied: false, resume, retryOf: stoppedJob.id, mode: modeOf(stoppedJob) };
     hideLive();
     setStatus(`${stoppedText(stoppedJob)} The panes were not changed.`);
     statusButton(retryLabel(stoppedJob), resume ? retryStep : retry);
@@ -773,7 +786,7 @@ function showStopped(stoppedJob) {
 function retryStopped(stoppedJob) {
     if (job) return;
     const resume = resumeOf(stoppedJob);
-    last = { prompts: stoppedJob.prompts, model: modelOf(stoppedJob), applied: false, resume, retryOf: stoppedJob.id };
+    last = { prompts: stoppedJob.prompts, model: modelOf(stoppedJob), applied: false, resume, retryOf: stoppedJob.id, mode: modeOf(stoppedJob) };
     if (resume) retryStep();
     else retry();
 }
@@ -800,6 +813,12 @@ async function modelLabel(model) {
     } catch {
         return picker.nameOf(model);
     }
+}
+
+// What the box under the status calls a step's words as they come.
+function liveLabel(step, done) {
+    if (step.key === 'plan') return `Plan for ${done.name.name}`;
+    return step.key === 'question' ? 'Answer' : 'Changes';
 }
 
 // The name so far of an answer like {"name":"..."} still coming.
@@ -835,7 +854,7 @@ function untilPageStays() {
     }, 2000));
 }
 
-async function run(prompts, { model, undoTo, resume, replaces = '', news = null } = {}) {
+async function run(prompts, { model, undoTo, resume, replaces = '', news = null, mode } = {}) {
     const description = combinePrompts(prompts);
     const controller = new AbortController();
     const current = { controller, prompts, model: undefined, writing: false, next: null, cleared: false, notice: '', status: '' };
@@ -847,11 +866,15 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
     undoTo = undoTo ?? before;
     // The draft keeps the page as it was until every step is done.
     holdDraft(undoTo);
+    // A new page in five steps, or a change to the page or an answer about
+    // it in one (ai-mode.js), from the panes the run starts on.
+    mode = mode ?? (resume || news ? 'new' : modeFor(prompts, undoTo));
+    const steps = mode === 'new' ? STEPS : [ONE_STEP[mode]];
     const done = resume ? { ...resume.done } : {};
     const from = resume ? resume.from : 0;
     let at = from;
     let changed = false;
-    if (!resume) {
+    if (!resume || mode !== 'new') {
         aiLogs.textContent = '';
         hideLive();
     } else if (done.plan && done.name) {
@@ -859,16 +882,17 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
         showLive(`Plan for ${done.name.name}`, String(done.plan).trim());
     }
     log(resume ? `Again from step ${from + 1}` : 'Starting generation', description);
+    log('Mode', { new: 'New page', edit: 'Change the page', question: 'Question (page unchanged)' }[mode]);
 
     // Kept as it goes, so a reload stops it at its step.
     const jobId = newJobId();
-    jobs.start({ id: jobId, prompts, model: null, step: at, steps: STEPS.length, label: STEPS[at].label, done, partial: '' }, { replaces });
+    jobs.start({ id: jobId, prompts, model: null, step: at, steps: steps.length, label: steps[at].label, done, partial: '' }, { replaces });
     let release = () => {};
     holdJob(navigator.locks, jobs.key, new Promise((resolve) => { release = resolve; }));
 
     // Going on from a step: the panes the steps before it wrote, back in.
     for (let i = 0; i < from; i++) {
-        const step = STEPS[i];
+        const step = steps[i];
         if (!step.pane || typeof done[step.key] !== 'string') continue;
         const area = $(step.pane);
         if (area.value !== done[step.key]) {
@@ -896,7 +920,8 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
     current.showWorking = () => {
         if (job !== current) return;
         const notice = current.notice && !current.writing ? current.notice + ' ' : '';
-        const doing = wait ? `${wait}… · step ${at + 1} of ${STEPS.length}` : `${STEPS[at].label} (${at + 1} of ${STEPS.length})…`;
+        const of = steps.length > 1 ? ` (${at + 1} of ${steps.length})` : '';
+        const doing = wait ? `${wait}…${of && ` · step ${at + 1} of ${steps.length}`}` : `${steps[at].label}${of}…`;
         current.status = `${notice}${doing}${where ? ' · ' + where : ''}${inUse ? ' · ' + inUse : ''}${waitingText()}`;
         setStatus(current.status, 'busy');
         historyStatus(current);
@@ -904,6 +929,10 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
     current.showWorking();
 
     let pane = null;
+    // A change holds the three panes read only until it goes in.
+    const held = mode === 'edit' ? PARTS.map((part) => livePane(part.pane)) : null;
+    // A change's or an answer's words, once they are all in.
+    let answer = '';
     let frame = 0;
     let failure = null;
     let memory = null;
@@ -920,11 +949,13 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                 current.showWorking();
             }
         });
-        memory = await buildMemoryContext(description);
+        // A change goes without AI memory, as in P2PMD: a small model wrote
+        // what it read there into the page.
+        memory = mode === 'edit' ? null : await buildMemoryContext(description);
         const sysMsg = { role: 'system', content: SYSTEM_PROMPT + (memory?.text || '') + (news ? newsContext(news) : '') };
 
-        for (; at < STEPS.length && !controller.signal.aborted; at++) {
-            const step = STEPS[at];
+        for (; at < steps.length && !controller.signal.aborted; at++) {
+            const step = steps[at];
             stepRouted = false;
             if (moved) {
                 moved = false;
@@ -934,7 +965,9 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
             current.showWorking();
             jobs.update(jobId, { step: at, label: step.label, partial: '' });
             log(step.label);
-            const args = stepRequest(step.key, description, done, sysMsg);
+            const args = mode === 'new'
+                ? stepRequest(step.key, description, done, sysMsg)
+                : { messages: pageMessages(mode, description, undoTo, memory?.text || ''), maxTokens: mode === 'edit' ? editTokens(undoTo) : ANSWER_TOKENS };
             if (current.model !== undefined) args.model = current.model;
             if (step.pane) pane = livePane(step.pane);
             let content = '';
@@ -951,7 +984,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                     const name = nameSoFar(text);
                     if (name) showLive('Name', name);
                 } else if (text.trim()) {
-                    showLive(`Plan for ${done.name.name}`, text.trim());
+                    showLive(liveLabel(step, done), text.trim());
                 }
             };
             await streamChat(args, controller.signal, (value) => {
@@ -990,7 +1023,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                 if (!loop && content.length - checkedAt >= LOOP_CHECK_CHARS) {
                     checkedAt = content.length;
                     // The panes are code, which repeats lines on purpose.
-                    loop = findLoop(stripThink(content), { code: !!step.pane });
+                    loop = findLoop(stripThink(content), { code: !!step.pane || mode === 'edit' });
                     if (loop) {
                         controller.abort();
                         return;
@@ -1007,8 +1040,8 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
             if (loop) {
                 // The name or the plan as far as its first copy; a pane goes
                 // back as it was, below.
-                if (step.key === 'plan') showLive(`Plan for ${done.name.name}`, loop.kept);
-                else if (step.key === 'name') hideLive();
+                if (step.key === 'name') hideLive();
+                else if (!step.pane) showLive(liveLabel(step, done), loop.kept);
                 break;
             }
             if (controller.signal.aborted) break;
@@ -1022,6 +1055,9 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                 done.plan = reply;
                 log('Generated plan', reply);
                 showLive(`Plan for ${done.name.name}`, reply.trim());
+            } else if (!step.pane) {
+                answer = reply;
+                log(step.label, reply);
             } else {
                 const code = codeFrom(reply, step.tag);
                 done[step.key] = code;
@@ -1031,7 +1067,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
                 changed = true;
             }
             // The step is done: a reload from here goes on from the next.
-            jobs.update(jobId, { step: Math.min(at + 1, STEPS.length - 1), done, partial: '' });
+            jobs.update(jobId, { step: Math.min(at + 1, steps.length - 1), done, partial: '' });
         }
     } catch (error) {
         failure = error;
@@ -1049,6 +1085,19 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
         else pane.revert();
         pane = null;
     }
+    // A change goes into the panes once it is all written: only what differs
+    // (ai-edit.js). Stopped, failed or cleared, the panes stay as they are.
+    let edit = null;
+    if (held) {
+        if (answer.trim() && !loop && !failure && !controller.signal.aborted && !current.cleared) edit = planPageEdit(undoTo, answer, description);
+        PARTS.forEach((part, i) => {
+            const text = edit?.panes[part.key];
+            if (text === undefined || text === $(part.pane).value) return held[i].leave();
+            held[i].finish(text);
+            changed = true;
+        });
+        if (changed) update();
+    }
     const next = current.next;
     job = null;
     setBusy(false);
@@ -1061,7 +1110,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
         return;
     }
 
-    const record = { prompts, model: current.model, undoTo, after: null, applied: false, resume: null };
+    const record = { prompts, model: current.model, undoTo, after: null, applied: false, resume: null, mode };
     if (changed) {
         scheduleDraftSave();
         record.after = panes();
@@ -1089,10 +1138,39 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null 
         log('Error', message);
         record.resume = { done, from: at };
         last = record;
-        const step = STEPS[Math.min(at, STEPS.length - 1)];
-        showError(message, at > 0 ? `${step.label} (${at + 1} of ${STEPS.length}) stopped: ` : '');
+        const step = steps[Math.min(at, steps.length - 1)];
+        showError(message, at > 0 ? `${step.label} (${at + 1} of ${steps.length}) stopped: ` : '');
         statusButton(at > 0 ? `Retry step ${at + 1}` : 'Retry', retryStep);
         if (changed) offerUndo(undoTo);
+    } else if (mode !== 'new' && !answer.trim()) {
+        jobs.end(jobId, 'error', { error: 'No content generated.' });
+        last = record;
+        setStatus('The model sent back nothing. Try again, or pick another model.', 'error');
+        offerRetry();
+    } else if (mode === 'question') {
+        jobs.end(jobId, 'done');
+        last = record;
+        showLive(liveLabel(steps[0]), answer.trim());
+        // Read from its start, as it followed the words down while they came.
+        aiLiveText.scrollTop = 0;
+        setStatus('Done. The page was not changed.', 'done');
+        offerRetry();
+        await saveGenToMemory(description, JSON.stringify({ answer: answer.trim() }));
+    } else if (mode === 'edit') {
+        jobs.end(jobId, 'done');
+        last = record;
+        if (!edit) {
+            showLive('Answer', answer.trim());
+            setStatus('The model sent no code, so the page was not changed. What it said is below.');
+        } else if (!edit.changed.length) {
+            setStatus(edit.cut ? `The answer stopped short, so the page was not changed. ${PAGE_TOO_LONG}` : editSummary(0, []));
+        } else {
+            setStatus(`Done. ${editSummary(edit.changes, edit.changed)}${edit.cut ? ' The answer stopped short, so the rest of the page stays as it was.' : ''}`, 'done');
+            foldLive('What the model wrote');
+            offerUndo(undoTo);
+            await saveGenToMemory(description, JSON.stringify(record.after));
+        }
+        offerRetry();
     } else {
         jobs.end(jobId, 'done');
         log('Generation Complete!', 'Your web page has been generated successfully!');

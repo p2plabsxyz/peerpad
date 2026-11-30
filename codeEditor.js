@@ -303,11 +303,8 @@ export function previewDocument({ html = '', css = '', js = '' } = {}) {
 // Function for live rendering
 export function update() {
     let htmlCode = $('#htmlCode').value;
-    console.log('HTML Code:', htmlCode);
     let cssCode = $('#cssCode').value;
-    console.log('CSS Code:', cssCode);
     let javascriptCode = $('#javascriptCode').value;
-    console.log('JavaScript Code:', javascriptCode);
     const iframeContent = previewDocument({ html: htmlCode, css: cssCode, js: javascriptCode });
 
     keepFocus();

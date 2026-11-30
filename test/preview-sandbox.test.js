@@ -39,3 +39,9 @@ test('pages that use storage get a store of their own instead of an error', () =
   window.localStorage.clear()
   assert.equal(window.localStorage.length, 0)
 })
+
+test('a preview update writes nothing of the page to the console', () => {
+  // Local AI updates the preview as it writes, many times a second.
+  const update = editor.slice(editor.indexOf('export function update()'))
+  assert.doesNotMatch(update.slice(0, update.indexOf('\n}\n')), /console\.log/)
+})

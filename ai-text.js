@@ -30,8 +30,13 @@ export function errorText(error) {
     // PeerSky's words for too much to read are AI Chat's ("this chat", "fewer
     // files"): here it is the page's code.
     if (/^This chat is more than the model can read at once/.test(message)) return PAGE_TOO_LONG;
-    return message;
+    // Anything else in its first line, short: a server's own error can go on
+    // to quote the whole request, prompt and memory and all.
+    const line = message.split('\n')[0].trim();
+    return line.length > MAX_ERROR ? line.slice(0, MAX_ERROR - 3).trimEnd() + '...' : line;
 }
+
+const MAX_ERROR = 300;
 
 export const PAGE_TOO_LONG = "This page's code is more than the model can read at once. Ask for a smaller page, or for one change at a time.";
 

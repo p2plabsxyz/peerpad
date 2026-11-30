@@ -116,6 +116,9 @@ describe('a step that takes long', () => {
 
     it('says so plainly when the mesh gives up on it', () => {
         assert.equal(errorText(new Error("Error invoking remote method 'llm-iterate-next': Error: The request took too long")), 'The model took too long. The device running it may be busy or slow.');
+        // A server error that quotes the request shows its first line, short.
+        assert.equal(errorText(new Error('Model error: parse error at line 1\nYou write the page the user asks for.')), 'Model error: parse error at line 1');
+        assert.equal(errorText(new Error('x'.repeat(5000))).length, 300);
         assert.match(errorText(new Error('The model sent nothing for 2 minutes, so this stopped.')), /sent nothing for 2 minutes/);
         assert.equal(errorText(new Error('llama.cpp stopped while answering: 24.23 I srv operator(): cleaning up before exit...')), 'The model stopped while it was writing.');
         // Too much to read is said of the page, not in AI Chat's words for a chat.

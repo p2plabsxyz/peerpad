@@ -175,3 +175,13 @@ describe("History during a run", () => {
     assert.match(history, /function backToCurrent\(\) \{\n\s+if \(historyDialog\?\.open\) historyDialog\.close\(\);\n\s+setPanelOpen\(true\);\n\}/);
   });
 });
+
+describe("the Local AI button", () => {
+  // It drew a copy of an icon set's robot. PeerSky has its own now, and the
+  // button draws PeerSky's file, so the two never differ.
+  it("draws PeerSky's own robot, not a copy", () => {
+    assert.match(css, /--icon-robot: url\("peersky:\/\/static\/assets\/svg\/robot\.svg"\);/);
+    assert.match(rule("#toggleAiButton .ai-toggle-icon"), /\bmask: var\(--icon-robot\) center \/ contain no-repeat;/);
+    assert.doesNotMatch(css, /M8\.5 1\.866/);
+  });
+});

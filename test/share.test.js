@@ -2,7 +2,7 @@
 // down what it was asked.
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { publish } from '../share.js'
+import { inertLinks, publish } from '../share.js'
 
 let asked = []
 let answer = () => new Response('', { status: 200 })
@@ -56,4 +56,14 @@ test('says what went wrong, and takes no folder name it could not keep', async (
   await assert.rejects(publish({ protocol: 'hyper', files: [], driveName: 'x' }), /Nothing to publish/)
   answer = () => new Response('', { status: 200 })
   await assert.rejects(publish({ protocol: 'ipfs', files: [page('index.html')] }), /IPFS gave no link/)
+})
+
+// The browser looks up the name in a <link rel="dns-prefetch"> in a frame
+// with no script and a policy that loads nothing, so a page shown still has
+// no <link>, however it is written.
+test('a page shown still has no <link> to look a name up with', () => {
+  const page = '<LINK rel="dns-prefetch" href="http://a.example"><link/rel=preconnect href=//b.example><link\nrel=x><link>'
+  assert.equal(inertLinks(page), '<link-off rel="dns-prefetch" href="http://a.example"><link-off/rel=preconnect href=//b.example><link-off\nrel=x><link-off>')
+  // Words that only start the same stay as they are.
+  assert.equal(inertLinks('<linked>a</linked> <link-x></link-x> <p>link</p>'), '<linked>a</linked> <link-x></link-x> <p>link</p>')
 })

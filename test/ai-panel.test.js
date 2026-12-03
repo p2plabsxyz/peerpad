@@ -148,19 +148,22 @@ describe("History during a run", () => {
   });
 
   it("puts nothing in while a run goes, as one change Undo takes back", () => {
-    assert.match(use, /if \(!page \|\| useBlocked\(\{ text: page\.html \+ page\.css \+ page\.js, running: !!job \}\)\) return refreshView\(\);\n\s+const before = panes\(\);/);
+    assert.match(use, /if \(!page \|\| useBlocked\(\{ text: page\.html \+ page\.css \+ page\.js, running: !!job \}\)\) return refreshView\(\);\n\s+const before = \{ \.\.\.panes\(\), still: isStill\(\) \};/);
     assert.match(use, /offerUndo\(before\);/);
     assert.match(history, /use\.disabled = !!blocked;/);
   });
 
-  it("draws the page in a frame sandboxed as the preview is", () => {
-    const sandboxes = [...history.matchAll(/setAttribute\('sandbox', '([^']*)'\)/g)].map((m) => m[1]);
-    assert.deepEqual(sandboxes, ["allow-scripts"]);
-    assert.match(history, /const frame = historyElement\('iframe', 'ai-history-frame'\);\n\s+frame\.setAttribute\('sandbox', 'allow-scripts'\);/);
-    assert.match(history, /frame\.srcdoc = previewDocument\(page\);/);
+  // Local AI wrote every page in it, so it shows them still, as the preview
+  // shows a page Local AI wrote, with no Run: Use this, then Run.
+  it("draws the page still, as the preview draws a page Local AI wrote", () => {
+    const sandboxes = [...history.matchAll(/setAttribute\('sandbox', ([^)]*)\)/g)].map((m) => m[1]);
+    assert.deepEqual(sandboxes, ["STILL_SANDBOX"]);
+    assert.match(history, /const frame = historyElement\('iframe', 'ai-history-frame'\);\n\s+frame\.setAttribute\('sandbox', STILL_SANDBOX\);/);
+    assert.match(history, /frame\.srcdoc = previewDocument\(page, \{ still: true \}\);/);
+    assert.match(editor, /export const STILL_SANDBOX = '';/);
     // The same page builder the preview uses, its storage shim and all.
-    assert.match(editor, /export function previewDocument\(\{ html = '', css = '', js = '' \} = \{\}\)/);
-    assert.match(editor, /const iframeContent = previewDocument\(\{ html: htmlCode, css: cssCode, js: javascriptCode \}\);/);
+    assert.match(editor, /export function previewDocument\(\{ html = '', css = '', js = '' \} = \{\}, \{ still = false \} = \{\}\)/);
+    assert.match(editor, /const iframeContent = previewDocument\(\{ html: htmlCode, css: cssCode, js: javascriptCode \}, \{ still \}\);/);
   });
 
   it("lists the run going first, says what it does, and lists it as any other once it is kept", () => {

@@ -26,7 +26,7 @@ test('pages that use storage get a store of their own instead of an error', () =
   // In share.js, which AI Chat's site previews use too.
   const shim = /export const STORAGE_SHIM = `([\s\S]*?)`;/.exec(share)?.[1]
   assert.ok(shim, 'the shim is there')
-  assert.match(editor, /import \{ STORAGE_SHIM \} from '\.\/share\.js';/)
+  assert.match(editor, /import \{ STORAGE_SHIM, inertLinks \} from '\.\/share\.js';/)
   assert.match(editor, /<script>\$\{STORAGE_SHIM\}<\/script>\s*<style>\$\{getPreviewCSS\(\)\}/)
   // A window whose storage throws, as in a sandbox.
   const window = {}

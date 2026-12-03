@@ -8,5 +8,6 @@ export const protocolSelect = $('#protocolSelect');
 export const loadingSpinner = $('#loadingSpinner');
 export const backdrop = $('#backdrop');
 export const iframe = $('#viewer');
+export const runButton = $('#runButton');
 export const fetchButton = $('#fetchButton');
 export const fetchCidInput = $('#fetchCidInput');

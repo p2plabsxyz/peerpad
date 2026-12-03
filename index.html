@@ -31,8 +31,12 @@
         <!-- Iframe for Code Output -->
         <!-- The preview runs code from anywhere: fetched pages and the AI.
              Without allow-same-origin it has an origin of its own, so it
-             cannot reach PeerPad or PeerSky's AI and memory. -->
-        <iframe id="viewer" sandbox="allow-scripts allow-forms allow-modals allow-popups" referrerpolicy="no-referrer"></iframe>
+             cannot reach PeerPad or PeerSky's AI and memory. A page Local
+             AI wrote shows still until Run (codeEditor.js). -->
+        <div id="viewerBox">
+            <iframe id="viewer" sandbox="allow-scripts allow-forms allow-modals allow-popups" referrerpolicy="no-referrer"></iframe>
+            <button id="runButton" class="bar-button primary" type="button" title="Run the page's scripts in this preview" hidden>Run</button>
+        </div>
 
     </div>
     <section id="dweb-bottom">

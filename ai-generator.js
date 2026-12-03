@@ -1,5 +1,5 @@
 import { $ } from './common.js';
-import { update, livePane, previewDocument } from './codeEditor.js';
+import { update, livePane, previewDocument, isStill, stillPage, STILL_SANDBOX } from './codeEditor.js';
 import { scheduleDraftSave, holdDraft, releaseDraft } from './dweb.js';
 import { SYSTEM_PROMPT, STEPS, PAGE_TOO_LONG, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
 import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
@@ -185,10 +185,11 @@ function ensureHistoryDialog() {
     historyView.id = 'ppHistoryView';
     historyView.className = 'ai-history-view';
     historyView.hidden = true;
-    // The page runs in a frame with an origin of its own, as the preview
-    // does (index.html), so it never reaches PeerPad's page.
+    // The page shows still, as the preview shows a page Local AI wrote
+    // (codeEditor.js), in a frame with an origin of its own, so it never
+    // reaches PeerPad's page. It runs after Use this, with Run.
     const frame = historyElement('iframe', 'ai-history-frame');
-    frame.setAttribute('sandbox', 'allow-scripts');
+    frame.setAttribute('sandbox', STILL_SANDBOX);
     frame.setAttribute('referrerpolicy', 'no-referrer');
     frame.title = 'The page from History';
     historyView.append(
@@ -395,7 +396,7 @@ function showView({ when, prompt, label, page = null, text = '', retry = null, a
     const frame = historyView.querySelector('.ai-history-frame');
     const box = historyView.querySelector('.ai-history-view-text');
     frame.hidden = !page;
-    if (page) frame.srcdoc = previewDocument(page);
+    if (page) frame.srcdoc = previewDocument(page, { still: true });
     else frame.removeAttribute('srcdoc');
     box.hidden = !!page;
     box.textContent = text || 'Nothing was written.';
@@ -480,7 +481,9 @@ function historyStatus(current) {
 // it back.
 function useFromHistory(page) {
     if (!page || useBlocked({ text: page.html + page.css + page.js, running: !!job })) return refreshView();
-    const before = panes();
+    const before = { ...panes(), still: isStill() };
+    // Local AI wrote it, so it shows still until Run.
+    stillPage();
     htmlCodeArea.value = page.html;
     cssCodeArea.value = page.css;
     javascriptCodeArea.value = page.js;
@@ -623,9 +626,12 @@ function offerUndo(before) {
             setStatus('The panes changed since, so there is nothing to undo.');
             return;
         }
+        // Still while the panes change, then still or live as it was.
+        stillPage();
         htmlCodeArea.value = before.html;
         cssCodeArea.value = before.css;
         javascriptCodeArea.value = before.js;
+        stillPage(before.still);
         update();
         scheduleDraftSave();
         if (last) last.applied = false;
@@ -862,7 +868,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null,
     last = null;
     hideSuggestion();
     setBusy(true);
-    const before = panes();
+    const before = { ...panes(), still: isStill() };
     undoTo = undoTo ?? before;
     // The draft keeps the page as it was until every step is done.
     holdDraft(undoTo);
@@ -896,6 +902,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null,
         if (!step.pane || typeof done[step.key] !== 'string') continue;
         const area = $(step.pane);
         if (area.value !== done[step.key]) {
+            stillPage();
             area.value = done[step.key];
             changed = true;
         }

@@ -25,6 +25,14 @@ export const STORAGE_SHIM = `(function () {
   });
 })();`;
 
+// A page shown still runs no script and loads nothing, but the browser
+// still looks up the name in a <link rel="dns-prefetch">, which no
+// Content-Security-Policy stops, and a name can carry what the page holds
+// to whoever answers for it. Shown still, a page has no <link> at all.
+export function inertLinks(text) {
+    return String(text).replace(/<link(?=[\s/>])/gi, '<link-off');
+}
+
 const DRIVE_LOOKUP_ATTEMPTS = 3;
 const DRIVE_LOOKUP_RETRY_DELAY_MS = 250;
 export const DRIVE_LOOKUP_TIMEOUT_MS = 4000;

@@ -1,5 +1,5 @@
-import { update, showSpinner, basicCSS } from './codeEditor.js';
-import { $, uploadButton, protocolSelect, fetchButton, fetchCidInput } from './common.js';
+import { update, showSpinner, basicCSS, isStill, stillPage } from './codeEditor.js';
+import { $, uploadButton, protocolSelect, fetchButton, fetchCidInput, runButton } from './common.js';
 import { STARTER_PROJECT } from './starter.js';
 import { publish, resolveDriveUrl } from './share.js';
 
@@ -77,11 +77,12 @@ async function getDraftDriveUrl() {
 
 // While Local AI writes a page, the draft keeps the panes as they were
 // before it began, until every step is done: a reload in the middle then
-// finds the page as it was, not one pane new and two old.
+// finds the page as it was, not one pane new and two old, still or live
+// as it was.
 let heldPanes = null;
 
 export function holdDraft(panes) {
-    heldPanes = panes ? { html: String(panes.html ?? ''), css: String(panes.css ?? ''), js: String(panes.js ?? '') } : null;
+    heldPanes = panes ? { html: String(panes.html ?? ''), css: String(panes.css ?? ''), js: String(panes.js ?? ''), still: panes.still === true } : null;
 }
 
 export function releaseDraft() {
@@ -94,6 +95,8 @@ function buildDraftPayload() {
         html: heldPanes ? heldPanes.html : htmlCodeArea.value,
         css: heldPanes ? heldPanes.css : cssCodeArea.value,
         javascript: heldPanes ? heldPanes.js : javascriptCodeArea.value,
+        // A page Local AI wrote opens still again until Run.
+        still: heldPanes ? heldPanes.still : isStill(),
         title: titleInput.value,
         protocol: protocolSelect.value,
         updatedAt: Date.now()
@@ -172,6 +175,7 @@ async function loadDraft() {
         if (!data || data.isCleared) {
             return;
         }
+        stillPage(data.still === true);
         if (typeof data.html === 'string') {
             htmlCodeArea.value = data.html;
         }
@@ -283,6 +287,7 @@ if (clearDraftButton) {
         cssCodeArea.value = '';
         javascriptCodeArea.value = '';
         titleInput.value = '';
+        stillPage(false);
         update();
         lastDraftPayload = null;
         await clearDraft();
@@ -297,6 +302,9 @@ if (clearDraftButton) {
         scheduleDraftSave();
     });
 });
+
+// Run holds for the draft too (codeEditor.js).
+runButton?.addEventListener('click', scheduleDraftSave);
 
 // Upload code to Dweb
 async function uploadFile(file) {
@@ -436,6 +444,8 @@ function parseAndDisplayData(data) {
     $('#htmlCode').value = htmlContent;
     $('#cssCode').value = cssContent;
     $('#javascriptCode').value = jsContent;
+    // A fetched page runs, as it always has, once all of it is in.
+    stillPage(false);
     update(0);
     scheduleDraftSave();
 }

@@ -2,7 +2,7 @@ import { $ } from './common.js';
 import { update, livePane, previewDocument, isStill, stillPage, STILL_SANDBOX } from './codeEditor.js';
 import { scheduleDraftSave, holdDraft, releaseDraft } from './dweb.js';
 import { SYSTEM_PROMPT, STEPS, PAGE_TOO_LONG, errorText, needsSettings, stripThink, deltaText, nameFrom, codeFrom, liveCode, stepRequest } from './ai-text.js';
-import { streamChat, whenSent, combinePrompts, waitStatus } from './ai-run.js';
+import { streamChat, whenSent, combinePrompts, waitStatus, sendsPrompt } from './ai-run.js';
 import { createModelMenu, routeText, routeModel, memoryInUse, movedText } from './model-menu.js';
 import { createJobStore, dropStoppedBefore, jobsKey, newJobId, stoppedText, holdJob, recoverFree } from './ai-job.js';
 import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
@@ -14,7 +14,7 @@ import { PARTS, ONE_STEP, ANSWER_TOKENS, pageMessages, planPageEdit, editSummary
 const APP_ID = 'peerpad';
 const PROMPT_STORAGE = 'editor-ai-prompt';
 const SETTINGS_URL = 'peersky://settings/llm';
-const GENERATE_TITLE = 'Generate (Ctrl/Cmd+Enter)';
+const GENERATE_TITLE = 'Generate (Enter)';
 // How often AI memory is looked at for news about the page, at most.
 const NEWS_EVERY_MS = 10_000;
 
@@ -1213,7 +1213,7 @@ generateButton.addEventListener('click', () => {
 sendPromptButton.addEventListener('click', sendPrompt);
 
 aiPromptBox.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey) || event.isComposing) return;
+    if (!sendsPrompt(event)) return;
     event.preventDefault();
     sendPrompt();
 });

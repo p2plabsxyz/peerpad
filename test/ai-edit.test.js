@@ -56,6 +56,25 @@ describe("the code in an answer", () => {
     assert.equal(partsFrom(doc, { html: "<script>go()</script>" }).css.length, 0);
   });
 
+  // The 0.8B left its HTML block open and began the CSS one: the CSS went
+  // into the HTML pane, fence and all, and the button stayed blue.
+  it("ends a block left open where the block of a part begins", () => {
+    const card = {
+      html: '<main class="card">\n  <button id="greet">Say hi</button>\n</main>',
+      css: "button {\n  background: #3b82f6;\n  color: #fff;\n}",
+      js: "const button = document.getElementById('greet');"
+    };
+    const answer = "```html\n" + card.html + "\n\n```css\nbutton {\n  background: #28a745; /* Green */\n  color: #fff;\n}\n```\n\n```javascript\n" + card.js + "\n```";
+    const found = partsFrom(answer);
+    assert.deepEqual([found.html, found.css, found.js, found.cut], [[card.html], ["button {\n  background: #28a745; /* Green */\n  color: #fff;\n}"], [card.js], false]);
+    const plan = planPageEdit(card, answer, "Make the button green");
+    assert.equal(plan.panes.html, card.html);
+    assert.equal(plan.panes.css, card.css.replace("#3b82f6;", "#28a745; /* Green */"));
+    assert.deepEqual(plan.changed.map((part) => part.key), ["css"]);
+    // The block of no part inside a block is still its text.
+    assert.deepEqual(partsFrom("```javascript\nconst md = `\n```python\nprint(1)\n`;\n```").js, ["const md = `\n```python\nprint(1)\n`;"]);
+  });
+
   it("drops the half line of an answer cut short", () => {
     const found = partsFrom("```javascript\nlet a = 1;\nlet b = 2;\nfunction dr");
     assert.equal(found.cut, true);

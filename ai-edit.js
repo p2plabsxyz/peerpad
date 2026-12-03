@@ -106,6 +106,16 @@ export function partsFrom(reply, { html: ownHtml = '' } = {}) {
                 closed = true;
                 break;
             }
+            // A block for a part ("```css") where this one should have
+            // closed: the model left the close out. The 0.8B did, and its
+            // CSS went into the HTML with the fence.
+            const next = FENCE.exec(lines[i]);
+            if (next && LANGS[next[2].toLowerCase()] && next[1][0] === open[1][0] && next[1].length >= open[1].length) {
+                closed = true;
+                i--;
+                while (body.length && !body[body.length - 1].trim()) body.pop();
+                break;
+            }
             body.push(lines[i]);
         }
         if (!closed) {

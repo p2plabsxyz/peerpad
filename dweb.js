@@ -1,6 +1,7 @@
-import { update, showSpinner, basicCSS } from './codeEditor.js';
-import { $, uploadButton, protocolSelect, fetchButton, fetchCidInput } from './common.js';
+import { update, showSpinner, basicCSS, isStill, stillPage } from './codeEditor.js';
+import { $, uploadButton, protocolSelect, fetchButton, fetchCidInput, runButton } from './common.js';
 import { STARTER_PROJECT } from './starter.js';
+import { publish, resolveDriveUrl } from './share.js';
 
 // Safe localStorage access helpers
 function safeLocalStorageGet(key) {
@@ -23,70 +24,19 @@ const DRIVE_NAME = 'p2p-editor';
 const DRAFT_DRIVE_NAME = 'p2p-editor-drafts';
 const DRAFT_FILE = 'draft.json';
 const STARTER_SEEDED_KEY = 'peerpad:starterSeeded';
-const DRIVE_LOOKUP_TIMEOUT_MS = 4000;
 const DRAFT_DRIVE_LOOKUP_TIMEOUT_MS = 2000;
-const DRIVE_LOOKUP_ATTEMPTS = 3;
-const DRIVE_LOOKUP_RETRY_DELAY_MS = 250;
 let draftDriveUrl = null;
 let draftDrivePending = null;
 let saveTimer = null;
 let lastDraftPayload = null;
 const saveDelay = 400;
 
-function delay(ms) {
-    return new Promise((resolve) => setTimeout(resolve, ms));
-}
-
-// Without a timeout a silent hyper node leaves the caller waiting forever,
-// which is how the publish spinner ends up spinning with nothing behind it.
-async function fetchWithTimeout(url, options, timeoutMs) {
-    const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), timeoutMs);
-    try {
-        return await fetch(url, { ...options, signal: controller.signal });
-    } finally {
-        clearTimeout(timer);
-    }
-}
-
-// Resolving a named drive is the first thing that touches the hyper node, and
-// the very first POST for a name it has never opened can hang or come back 500
-// while the SDK is still warming up. A later POST for the same name answers
-// immediately, so abandon a stalled attempt and ask again instead of failing
-// the whole publish on one cold call.
-async function resolveDriveUrl(name, timeoutMs) {
-    let lastError;
-    for (let attempt = 1; attempt <= DRIVE_LOOKUP_ATTEMPTS; attempt += 1) {
-        try {
-            const response = await fetchWithTimeout(
-                `hyper://localhost/?key=${encodeURIComponent(name)}`,
-                { method: 'POST' },
-                timeoutMs
-            );
-            if (!response.ok) {
-                throw new Error(`Failed to generate Hyperdrive key: ${response.statusText}`);
-            }
-            const url = (await response.text()).trim();
-            if (!url.startsWith('hyper://')) {
-                throw new Error(`Invalid Hyperdrive URL received: ${url}`);
-            }
-            return url;
-        } catch (error) {
-            lastError = error;
-            console.warn(`[resolveDriveUrl] Attempt ${attempt}/${DRIVE_LOOKUP_ATTEMPTS} for "${name}" failed:`, error);
-            if (attempt < DRIVE_LOOKUP_ATTEMPTS) {
-                await delay(DRIVE_LOOKUP_RETRY_DELAY_MS);
-            }
-        }
-    }
-    throw lastError;
-}
-
 const htmlCodeArea = $('#htmlCode');
 const cssCodeArea = $('#cssCode');
 const javascriptCodeArea = $('#javascriptCode');
 const titleInput = $('#titleInput');
 const clearDraftButton = $('#clearDraftButton');
+const uploadListBox = $('#uploadListBox');
 
 // Read protocol from URL param or localStorage, default to 'ipfs'
 const urlParams = new URLSearchParams(window.location.search);
@@ -125,11 +75,28 @@ async function getDraftDriveUrl() {
     return draftDrivePending;
 }
 
+// While Local AI writes a page, the draft keeps the panes as they were
+// before it began, until every step is done: a reload in the middle then
+// finds the page as it was, not one pane new and two old, still or live
+// as it was.
+let heldPanes = null;
+
+export function holdDraft(panes) {
+    heldPanes = panes ? { html: String(panes.html ?? ''), css: String(panes.css ?? ''), js: String(panes.js ?? ''), still: panes.still === true } : null;
+}
+
+export function releaseDraft() {
+    heldPanes = null;
+    scheduleDraftSave();
+}
+
 function buildDraftPayload() {
     return {
-        html: htmlCodeArea.value,
-        css: cssCodeArea.value,
-        javascript: javascriptCodeArea.value,
+        html: heldPanes ? heldPanes.html : htmlCodeArea.value,
+        css: heldPanes ? heldPanes.css : cssCodeArea.value,
+        javascript: heldPanes ? heldPanes.js : javascriptCodeArea.value,
+        // A page Local AI wrote opens still again until Run.
+        still: heldPanes ? heldPanes.still : isStill(),
         title: titleInput.value,
         protocol: protocolSelect.value,
         updatedAt: Date.now()
@@ -208,6 +175,7 @@ async function loadDraft() {
         if (!data || data.isCleared) {
             return;
         }
+        stillPage(data.still === true);
         if (typeof data.html === 'string') {
             htmlCodeArea.value = data.html;
         }
@@ -314,10 +282,12 @@ uploadButton.addEventListener('click', assembleCode);
 
 if (clearDraftButton) {
     clearDraftButton.addEventListener('click', async () => {
+        heldPanes = null;
         htmlCodeArea.value = '';
         cssCodeArea.value = '';
         javascriptCodeArea.value = '';
         titleInput.value = '';
+        stillPage(false);
         update();
         lastDraftPayload = null;
         await clearDraft();
@@ -333,74 +303,26 @@ if (clearDraftButton) {
     });
 });
 
+// Run holds for the draft too (codeEditor.js).
+runButton?.addEventListener('click', scheduleDraftSave);
+
 // Upload code to Dweb
 async function uploadFile(file) {
     const protocol = protocolSelect.value;
     console.log(`[uploadFile] Uploading ${file.name}, protocol: ${protocol}`);
 
     try {
-        let url;
-        if (protocol === 'hyper') {
-            // Resolved inside the try: a failed lookup used to escape past the
-            // finally below, leaving the spinner up and the error only in the
-            // console.
-            const driveUrl = await getOrCreateHyperdrive();
-            url = `${driveUrl}${encodeURIComponent(file.name)}`;
-            console.log(`[uploadFile] Hyper URL: ${url}`);
-        } else {
-            url = `ipfs://bafyaabakaieac/${encodeURIComponent(file.name)}?peerskyOrigin=${encodeURIComponent(window.location.href)}`;
-            console.log(`[uploadFile] IPFS URL: ${url}`);
-        }
-
-        const response = await fetch(url, {
-            method: 'PUT',
-            body: file, // Send raw file bytes
-            headers: {
-                'Content-Type': file.type || 'text/html'
-            }
-        });
-
-        console.log(`[uploadFile] Response status: ${response.status}, ok: ${response.ok}`);
-        if (!response.ok) {
-            const errorText = await response.text();
-            console.error(`[uploadFile] Error uploading ${file.name}: ${errorText}`);
-            addError(file.name, errorText);
-            return;
-        }
-
-        const finalUrl = protocol === 'hyper' ? url : response.headers.get('Location');
-        addURL(finalUrl);
+        // A failed drive lookup is caught here too: it used to escape past
+        // the finally below, leaving the spinner up and the error only in
+        // the console.
+        const url = await publish({ protocol, files: [file], driveName: DRIVE_NAME, origin: window.location.href });
+        addURL(url);
     } catch (error) {
         console.error(`[uploadFile] Error uploading ${file.name}:`, error);
         addError(file.name, error.message);
     } finally {
         showSpinner(false);
     }
-}
-
-let hyperdriveUrl = null;
-let hyperdrivePending = null;
-
-async function getOrCreateHyperdrive() {
-    if (hyperdriveUrl) {
-        return hyperdriveUrl;
-    }
-    if (!hyperdrivePending) {
-        hyperdrivePending = resolveDriveUrl(DRIVE_NAME, DRIVE_LOOKUP_TIMEOUT_MS)
-            .then((url) => {
-                hyperdriveUrl = url;
-                console.log(`[getOrCreateHyperdrive] Hyperdrive URL: ${url}`);
-                return url;
-            })
-            .catch((error) => {
-                console.error('[getOrCreateHyperdrive] Error generating Hyperdrive key:', error);
-                throw error;
-            })
-            .finally(() => {
-                hyperdrivePending = null;
-            });
-    }
-    return hyperdrivePending;
 }
 
 function addURL(url) {
@@ -456,9 +378,14 @@ function addURL(url) {
     uploadListBox.appendChild(listItem);
 }
 
+// Built as text: the title and the error are not markup, and rewriting the
+// list's HTML dropped the Copy buttons of the links above.
 function addError(name, text) {
     console.log(`[addError] Error in ${name}: ${text}`);
-    uploadListBox.innerHTML += `<li class="log">Error in ${name}: ${text}</li>`;
+    const listItem = document.createElement('li');
+    listItem.className = 'log';
+    listItem.textContent = `Error in ${name}: ${text}`;
+    uploadListBox.appendChild(listItem);
 }
 
 // The fetchFromDWeb function detects which protocol is used and fetches the content
@@ -469,8 +396,9 @@ async function fetchFromDWeb(url) {
         return;
     }
 
-    if (!url.startsWith('ipfs://') && !url.startsWith('hyper://')) {
-        alert("Invalid protocol. URL must start with ipfs:// or hyper://");
+    // The same addresses P2PMD fetches from, as the box says.
+    if (!/^(hyper|ipfs|https?):\/\//i.test(url)) {
+        alert("Use a hyper://, ipfs:// or https:// URL.");
         return;
     }
 
@@ -487,7 +415,7 @@ async function fetchFromDWeb(url) {
 
 // Modified event listener for fetchButton
 fetchButton.addEventListener('click', () => {
-    const cidOrName = fetchCidInput.value;
+    const cidOrName = fetchCidInput.value.trim();
     fetchFromDWeb(cidOrName);
 });
 
@@ -516,6 +444,8 @@ function parseAndDisplayData(data) {
     $('#htmlCode').value = htmlContent;
     $('#cssCode').value = cssContent;
     $('#javascriptCode').value = jsContent;
+    // A fetched page runs, as it always has, once all of it is in.
+    stillPage(false);
     update(0);
     scheduleDraftSave();
 }

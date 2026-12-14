@@ -9,7 +9,7 @@ import { findLoop, LOOP_CHECK_CHARS, LOOP_STOPPED } from './ai-loop.js';
 import { CONTEXT_ENTRIES, askDevices, devicesContext, dropRecordsBefore, memoryContext, newsContext, memoryRecord, memoryKey, readRecord, writeRecord, memoryNews } from './ai-memory.js';
 import { historyRows, promptLine, resultOf, useBlocked } from './ai-history.js';
 import { modeFor } from './ai-mode.js';
-import { PARTS, ONE_STEP, ANSWER_TOKENS, pageMessages, planPageEdit, editSummary, editTokens } from './ai-edit.js';
+import { PARTS, ONE_STEP, ANSWER_TOKENS, pageMessages, planPageEdit, editSummary, editTokens, EDIT_PRESENCE_PENALTY } from './ai-edit.js';
 
 const APP_ID = 'peerpad';
 const PROMPT_STORAGE = 'editor-ai-prompt';
@@ -975,6 +975,7 @@ async function run(prompts, { model, undoTo, resume, replaces = '', news = null,
             const args = mode === 'new'
                 ? stepRequest(step.key, description, done, sysMsg)
                 : { messages: pageMessages(mode, description, undoTo, memory?.text || ''), maxTokens: mode === 'edit' ? editTokens(undoTo) : ANSWER_TOKENS };
+            if (mode === 'edit') args.presencePenalty = EDIT_PRESENCE_PENALTY;
             if (current.model !== undefined) args.model = current.model;
             if (step.pane) pane = livePane(step.pane);
             let content = '';

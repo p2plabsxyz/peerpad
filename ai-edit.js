@@ -30,6 +30,12 @@ export function editTokens({ html = '', css = '', js = '' } = {}) {
     return Math.max(700, Math.min(8192, Math.round((html.length + css.length + js.length) / 3) + 700));
 }
 
+// A change runs with no presence penalty, as an edit does in P2PMD: it
+// writes the page's own code again, and the 1.5 of Qwen3.5's model card,
+// which PeerSky puts in where a request names none, pushes a model off
+// words it has written already.
+export const EDIT_PRESENCE_PENALTY = 0;
+
 function pageText(panes) {
     return PARTS.map((part) => '```' + part.fence + '\n' + String(panes?.[part.key] ?? '').trimEnd() + '\n```').join('\n\n');
 }

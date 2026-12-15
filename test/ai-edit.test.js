@@ -2,8 +2,10 @@
 // to build a whole new page in place of the one that was there.
 import { describe, it } from "node:test";
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 
-import { PARTS, pageMessages, partsFrom, mergePart, planPageEdit, editSummary, editTokens, isElided } from "../ai-edit.js";
+import { PARTS, pageMessages, partsFrom, mergePart, planPageEdit, editSummary, editTokens, isElided, EDIT_PRESENCE_PENALTY } from "../ai-edit.js";
+import { modeFor } from "../ai-mode.js";
 
 const game = {
   html: '<main id="game">\n  <header>Score: <span id="score">0</span></header>\n  <section id="bird">\n    🐦\n  </section>\n  <button id="start">Start</button>\n</main>',
@@ -32,6 +34,20 @@ describe("what the model is told", () => {
     assert.equal(editTokens({ html: "", css: "", js: "" }), 700);
     assert.ok(editTokens({ html: "x".repeat(1071), css: "x".repeat(2921), js: "x".repeat(7381) }) > 4096);
     assert.equal(editTokens({ js: "x".repeat(50_000) }), 8192);
+  });
+});
+
+describe("what a change runs with", () => {
+  // As in P2PMD: the 1.5 of Qwen3.5's model card, which PeerSky puts in where
+  // a request names none, pushes a model off words it has written already,
+  // and a change writes the page's own code again.
+  it("is no presence penalty, and a new page or an answer keeps the model's own", async () => {
+    assert.equal(EDIT_PRESENCE_PENALTY, 0);
+    assert.equal(modeFor(["Make the bird a bikini emoji"], game), "edit");
+    const generator = await readFile(new URL("../ai-generator.js", import.meta.url), "utf8");
+    const request = generator.slice(generator.indexOf("const args = mode === 'new'"), generator.indexOf("await streamChat(args"));
+    assert.match(request, /\n\s+if \(mode === 'edit'\) args\.presencePenalty = EDIT_PRESENCE_PENALTY;\n/);
+    assert.equal(request.match(/presencePenalty/g).length, 1);
   });
 });
 

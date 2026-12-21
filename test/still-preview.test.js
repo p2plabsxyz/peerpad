@@ -180,6 +180,16 @@ test('Clear leaves an empty page live', () => {
   assert.equal(runButton.hidden, true)
 })
 
+test('JavaScript with an import runs as a module, other JavaScript as before', () => {
+  type('#javascriptCode', "import { a } from 'https://example.com/a.js'\na()")
+  assert.ok(isLive(last()))
+  assert.match(last().page, /<script type="module">import \{ a \}/)
+  type('#javascriptCode', 'function go () {}')
+  assert.match(last().page, /<script>function go \(\) \{\}<\/script>/)
+  // Publishing writes it the same way.
+  assert.match(dwebSource, /\$\{scriptFor\(\$\('#javascriptCode'\)\.value\)\}/)
+})
+
 test('History, Use this, Undo and a run going on keep to it', () => {
   // History draws its pages still, and Use this puts one in still.
   assert.match(generator, /frame\.setAttribute\('sandbox', STILL_SANDBOX\);/)

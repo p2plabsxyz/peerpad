@@ -1,7 +1,7 @@
 import { update, showSpinner, basicCSS, isStill, stillPage } from './codeEditor.js';
 import { $, uploadButton, protocolSelect, fetchButton, fetchCidInput, runButton } from './common.js';
 import { STARTER_PROJECT } from './starter.js';
-import { publish, resolveDriveUrl } from './share.js';
+import { publish, resolveDriveUrl, scriptFor } from './share.js';
 
 // Safe localStorage access helpers
 function safeLocalStorageGet(key) {
@@ -265,7 +265,7 @@ export async function assembleCode() {
     </head>
     <body>
         ${$('#htmlCode').value}
-        <script>${$('#javascriptCode').value}</script>
+        ${scriptFor($('#javascriptCode').value)}
     </body>
     </html>`;
 

@@ -33,6 +33,13 @@ export function inertLinks(text) {
     return String(text).replace(/<link(?=[\s/>])/gi, '<link-off');
 }
 
+// A static import or export only runs in a module. Other code stays a classic
+// script, so its functions stay global for onclick="..." in the HTML.
+const STATIC_MODULE = /^\s*(?:import\b\s*[\w{*'"]|export\b\s*[\w{*])/m;
+export function scriptFor(js) {
+    return STATIC_MODULE.test(js) ? `<script type="module">${js}</script>` : `<script>${js}</script>`;
+}
+
 const DRIVE_LOOKUP_ATTEMPTS = 3;
 const DRIVE_LOOKUP_RETRY_DELAY_MS = 250;
 export const DRIVE_LOOKUP_TIMEOUT_MS = 4000;

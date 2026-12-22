@@ -2,7 +2,7 @@
 // down what it was asked.
 import { test, beforeEach } from 'node:test'
 import assert from 'node:assert/strict'
-import { inertLinks, publish } from '../share.js'
+import { inertLinks, publish, scriptFor } from '../share.js'
 
 let asked = []
 let answer = () => new Response('', { status: 200 })
@@ -66,4 +66,30 @@ test('a page shown still has no <link> to look a name up with', () => {
   assert.equal(inertLinks(page), '<link-off rel="dns-prefetch" href="http://a.example"><link-off/rel=preconnect href=//b.example><link-off\nrel=x><link-off>')
   // Words that only start the same stay as they are.
   assert.equal(inertLinks('<linked>a</linked> <link-x></link-x> <p>link</p>'), '<linked>a</linked> <link-x></link-x> <p>link</p>')
+})
+
+test('JavaScript with a static import or export runs as a module', () => {
+  const modules = [
+    "import { Application } from 'https://unpkg.com/@hotwired/stimulus@3.2.2/dist/stimulus.js'",
+    "import 'https://example.com/side.js'",
+    "import * as THREE from 'https://example.com/three.js'",
+    "  import{a}from'./a.js'",
+    'export const a = 1',
+    'let a = 1\nexport { a }'
+  ]
+  for (const js of modules) assert.equal(scriptFor(js), `<script type="module">${js}</script>`, js)
+})
+
+test('other JavaScript stays a classic script, so its functions stay global', () => {
+  const classic = [
+    'function go () {}',
+    "import('https://example.com/a.js').then((m) => m.go())",
+    "// import x from 'y'",
+    '/* export default x */',
+    "importScripts('a.js')",
+    'exports.a = 1',
+    "const s = 'import x from y'",
+    ''
+  ]
+  for (const js of classic) assert.equal(scriptFor(js), `<script>${js}</script>`, js)
 })

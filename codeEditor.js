@@ -1,5 +1,5 @@
 import { $, loadingSpinner, backdrop, iframe, runButton } from './common.js'; // Import common functions
-import { STORAGE_SHIM, inertLinks } from './share.js';
+import { STORAGE_SHIM, inertLinks, scriptFor } from './share.js';
 
 // Language mode per pane. htmlmixed keeps inline <script> and <style> coloured
 // the same way the published file will read.
@@ -318,7 +318,7 @@ export function previewDocument({ html = '', css = '', js = '' } = {}, { still =
     </head>
     <body>
         ${own(html)}
-        <script>${own(js)}</script>
+        ${scriptFor(own(js))}
     </body>
     </html>
     `;
